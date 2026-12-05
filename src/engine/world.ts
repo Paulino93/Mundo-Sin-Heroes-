@@ -1,7 +1,7 @@
 import type { Chunk, Item, Tile } from './types';
 
 export const CHUNK_SIZE = 16;
-const STORAGE_PREFIX = 'emsh_v01_chunk_';
+const STORAGE_PREFIX = 'emsh_v03_chunk_';
 
 export function chunkKey(cx: number, cy: number): string {
   return `${cx},${cy}`;
@@ -23,6 +23,33 @@ function hash2D(x: number, y: number): number {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
 }
 
+function smoothstep(t: number): number {
+  return t * t * (3 - 2 * t);
+}
+
+function valueNoise(x: number, y: number, seed: number): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const xf = smoothstep(x - xi);
+  const yf = smoothstep(y - yi);
+
+  const v00 = hash2D(xi + seed, yi - seed);
+  const v10 = hash2D(xi + 1 + seed, yi - seed);
+  const v01 = hash2D(xi + seed, yi + 1 - seed);
+  const v11 = hash2D(xi + 1 + seed, yi + 1 - seed);
+
+  const top = v00 + (v10 - v00) * xf;
+  const bottom = v01 + (v11 - v01) * xf;
+  return top + (bottom - top) * yf;
+}
+
+function fbm(x: number, y: number, seed: number): number {
+  return (
+    valueNoise(x, y, seed) * 0.65 +
+    valueNoise(x * 2.07, y * 2.07, seed + 193) * 0.35
+  );
+}
+
 function starterChestItems(): Item[] {
   return [
     { id: 'bread', name: 'Pan de centeno', weight: 0.4, kind: 'food', hungerRestore: 28, qty: 2 },
@@ -41,6 +68,10 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
     for (let lx = 0; lx < CHUNK_SIZE; lx++) {
       const wx = cx * CHUNK_SIZE + lx;
       const wy = cy * CHUNK_SIZE + ly;
+
+      // Ruido continuo para lagos coherentes y masas de bosque
+      const elevation = fbm(wx * 0.068, wy * 0.068, 41);
+      const forest = fbm(wx * 0.105, wy * 0.105, 317);
       const r1 = hash2D(wx, wy);
       const r2 = hash2D(wx + 911, wy - 353);
 
@@ -48,21 +79,37 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
       let obj: Tile['obj'] = 'none';
       let hasBerries: boolean | undefined;
 
-      // Sendero de tierra que serpentea por el mundo
-      const roadOffset = Math.round(Math.sin(wy * 0.14) * 2.5);
-      if (Math.abs(wx - (7 + roadOffset)) <= 0) {
+      const roadOffset = Math.round(Math.sin(wy * 0.12) * 2.6);
+      const isRoad = Math.abs(wx - (7 + roadOffset)) === 0;
+
+      if (elevation < 0.265) {
+        // Lago real (cuerpo de agua continuo)
+        ground = isRoad ? 'wood_floor' : 'water';
+      } else if (elevation < 0.315) {
+        // Orilla húmeda del lago
         ground = 'dirt';
-      } else if (r1 < 0.045) {
-        ground = 'water';
-      } else if (r1 > 0.87 && r2 < 0.72) {
-        obj = 'tree';
-      } else if (r1 > 0.82 && r1 <= 0.87 && r2 > 0.55) {
-        obj = 'bush';
-        hasBerries = true;
-      } else if (r1 < 0.075 && r2 > 0.7) {
-        obj = 'rock';
-      } else if (r1 > 0.996 && (cx !== 0 || cy !== 0)) {
-        obj = 'rift';
+        if (!isRoad && r1 > 0.93) {
+          obj = 'rock';
+        } else if (!isRoad && r1 < 0.05) {
+          obj = 'bush';
+          hasBerries = r2 > 0.45;
+        }
+      } else if (isRoad) {
+        ground = 'dirt';
+      } else {
+        // Prado y arboledas agrupadas
+        const treeThreshold = forest > 0.56 ? 0.77 : 0.945;
+        if (r1 > treeThreshold && r2 < 0.78) {
+          obj = 'tree';
+        } else if (r1 > 0.72 && r1 <= 0.765 && r2 > 0.58) {
+          obj = 'bush';
+          hasBerries = true;
+        } else if (r1 < 0.032 && r2 > 0.65) {
+          obj = 'rock';
+        } else if (r1 > 0.9965 && (cx !== 0 || cy !== 0)) {
+          ground = 'stone_floor';
+          obj = 'rift';
+        }
       }
 
       tiles[ly * CHUNK_SIZE + lx] = {
@@ -74,9 +121,9 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
     }
   }
 
-  // Chunk inicial (0,0): Cabaña habitable + claro seguro + grieta arcana cercana
+  // Chunk inicial (0,0): Cabaña habitable + claro seguro + grieta arcana al este
   if (cx === 0 && cy === 0) {
-    for (let ly = 2; ly <= 13; ly++) {
+    for (let ly = 2; ly <= 14; ly++) {
       for (let lx = 2; lx <= 14; lx++) {
         const idx = ly * CHUNK_SIZE + lx;
         tiles[idx].ground = 'grass';
@@ -84,7 +131,7 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
       }
     }
 
-    // Camino frente a la cabaña
+    // Sendero principal desde la puerta hacia el sur
     for (let ly = 9; ly < CHUNK_SIZE; ly++) {
       tiles[ly * CHUNK_SIZE + 7].ground = 'dirt';
     }
@@ -102,12 +149,11 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
       }
     }
 
-    // Puerta frontal y cofre interior
     tiles[9 * CHUNK_SIZE + 7].obj = 'door_closed';
     tiles[5 * CHUNK_SIZE + 5].obj = 'chest';
     tiles[5 * CHUNK_SIZE + 5].items = starterChestItems();
 
-    // Recursos cercanos para probar mecánicas
+    // Arbustos y arboleda cercana
     tiles[11 * CHUNK_SIZE + 4].obj = 'bush';
     tiles[11 * CHUNK_SIZE + 4].hasBerries = true;
     tiles[12 * CHUNK_SIZE + 5].obj = 'bush';
@@ -115,8 +161,9 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
     tiles[6 * CHUNK_SIZE + 2].obj = 'tree';
     tiles[8 * CHUNK_SIZE + 2].obj = 'tree';
     tiles[4 * CHUNK_SIZE + 12].obj = 'tree';
+    tiles[3 * CHUNK_SIZE + 11].obj = 'tree';
 
-    // Grieta de magia inestable al este
+    // Grieta de magia inestable sobre losa de piedra al este
     tiles[11 * CHUNK_SIZE + 13].ground = 'stone_floor';
     tiles[11 * CHUNK_SIZE + 13].obj = 'rift';
   }
@@ -147,7 +194,6 @@ export class WorldManager {
       }
     }
 
-    // Descargar y persistir chunks fuera del área 3x3
     for (const [key, chunk] of this.active.entries()) {
       if (!needed.has(key)) {
         chunk.lastVisitedMin = currentMinutes;
@@ -161,7 +207,6 @@ export class WorldManager {
   private applyLazyEvaluation(chunk: Chunk, currentMinutes: number) {
     const elapsed = currentMinutes - chunk.lastVisitedMin;
     if (elapsed >= 360) {
-      // Tras 6 horas de juego sin visitar, los arbustos regeneran bayas
       for (const tile of chunk.tiles) {
         if (tile.obj === 'bush' && !tile.hasBerries) {
           tile.hasBerries = true;
@@ -180,7 +225,7 @@ export class WorldManager {
         return JSON.parse(raw) as Chunk;
       }
     } catch {
-      // Ignorar si localStorage falla o está corrupto
+      // noop
     }
     return generateChunk(cx, cy, currentMinutes);
   }
@@ -190,7 +235,7 @@ export class WorldManager {
       const key = chunkKey(chunk.cx, chunk.cy);
       localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(chunk));
     } catch {
-      // Almacenamiento lleno o bloqueado
+      // noop
     }
   }
 
@@ -240,7 +285,7 @@ export class WorldManager {
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith(STORAGE_PREFIX)) {
+        if (k && k.startsWith('emsh_v') && k.includes('_chunk_')) {
           keysToRemove.push(k);
         }
       }
