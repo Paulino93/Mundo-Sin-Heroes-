@@ -56,6 +56,7 @@ export class EntityManager {
         homeX: 7.5,
         homeY: 13.6,
         lookAngle: -Math.PI / 2,
+        walkPhase: 0,
         hp: 55,
         maxHp: 55,
         speed: 1.25,
@@ -66,7 +67,7 @@ export class EntityManager {
         attackCooldown: 0,
         hitFlash: 0,
         dialogue:
-          'Nadie manda ya en estos caminos desde que cayó el Sello del Imperio. Si te acercas a las grietas del este sin salvia, la magia te pudre los sentidos. Camina en sigilo si escuchas pasos entre los pinos: los acechadores cazan por el sonido.'
+          'Nadie manda ya en estos caminos desde que cayó el Sello del Imperio. Apaga tu farol si te mueves en sigilo de noche: la luz cálida aleja las sombras, pero delata tus pasos a los bandidos y acechadores.'
       },
       {
         id: 'stalker_rift_0',
@@ -77,6 +78,7 @@ export class EntityManager {
         homeX: 13.2,
         homeY: 12.2,
         lookAngle: Math.PI,
+        walkPhase: 0,
         hp: 46,
         maxHp: 46,
         speed: 2.35,
@@ -96,6 +98,7 @@ export class EntityManager {
         homeX: 2.2,
         homeY: 12.5,
         lookAngle: 0,
+        walkPhase: 0,
         hp: 58,
         maxHp: 58,
         speed: 2.15,
@@ -138,6 +141,7 @@ export class EntityManager {
           homeX: sx + 0.5,
           homeY: sy + 0.5,
           lookAngle: r * Math.PI * 2 - Math.PI,
+          walkPhase: 0,
           hp: isStalker ? 46 : 58,
           maxHp: isStalker ? 46 : 58,
           speed: isStalker ? 2.35 : 2.15,
@@ -151,7 +155,6 @@ export class EntityManager {
       }
     }
 
-    // Limpiar enemigos muy lejanos para mantener liviana la simulación
     this.entities = this.entities.filter((e) => {
       if (e.id === 'villager_maren') return true;
       return Math.hypot(e.x - px, e.y - py) < 34;
@@ -235,10 +238,11 @@ export class EntityManager {
 
       if (distToPlayer > 22) continue;
 
-      // 1. Percepción visual de entidades hostiles
+      // 1. Percepción visual influida por Sigilo y Farol encendido
       if (e.kind !== 'villager' && player.health > 0) {
-        const visionRange = player.sneaking ? 3.5 : 6.4;
-        const coneHalf = player.sneaking ? 0.72 : 0.98;
+        let visionRange = player.sneaking ? 2.8 : 5.4;
+        if (player.lanternOn) visionRange += 2.3;
+        const coneHalf = player.sneaking && !player.lanternOn ? 0.68 : 1.02;
         const angleToPlayer = Math.atan2(dyP, dxP);
         const angleDiff = Math.abs(normalizeAngle(angleToPlayer - e.lookAngle));
 
@@ -267,7 +271,6 @@ export class EntityManager {
 
       if (e.kind === 'villager') {
         if (distToPlayer < 2.1) {
-          // Se detiene y mira al jugador si está cerca
           e.lookAngle = Math.atan2(dyP, dxP);
           continue;
         }
@@ -306,7 +309,7 @@ export class EntityManager {
         }
       }
 
-      // 3. Movimiento hacia objetivo
+      // 3. Movimiento y fase de caminata
       const tx = e.targetX - e.x;
       const ty = e.targetY - e.y;
       const distT = Math.hypot(tx, ty);
@@ -330,7 +333,9 @@ export class EntityManager {
           moved = true;
         }
 
-        if (!moved && e.aiState !== 'chase') {
+        if (moved) {
+          e.walkPhase += step * 5.5;
+        } else if (e.aiState !== 'chase') {
           e.alertTimer = 0.2;
         }
       }
