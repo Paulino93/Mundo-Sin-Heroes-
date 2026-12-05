@@ -1,7 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { Item, NearbyAction, NoiseRipple, PlayerState, WorldSnapshot } from './engine/types';
-import { computeVisibility, screenDeltaToWorld } from './engine/vision';
+import './ui/theme.css';
+import type {
+  AttackArc,
+  Item,
+  NearbyAction,
+  NoiseRipple,
+  PlayerState,
+  WorldSnapshot
+} from './engine/types';
+import { computeVisibility, normalizeAngle, screenDeltaToWorld } from './engine/vision';
 import { WorldManager, worldToChunk } from './engine/world';
+import { EntityManager } from './engine/entities';
 import { renderGame } from './engine/renderer';
 import { HudOverlay } from './ui/HudOverlay';
 
@@ -10,33 +19,62 @@ const SNAPSHOT_KEY = 'emsh_v01_snapshot';
 function createInitialSnapshot(): WorldSnapshot {
   return {
     day: 1,
-    minutesOfDay: 8 * 60 + 15, // 08:15 AM
+    minutesOfDay: 8 * 60 + 15,
     totalMinutes: 8 * 60 + 15,
     player: {
       x: 7.5,
       y: 11.4,
       lookAngle: -Math.PI / 2,
       sneaking: false,
+      health: 100,
       hunger: 18,
       energy: 92,
       magic: 5,
       maxWeight: 8,
       inventory: [
         { id: 'waterskin', name: 'Cantimplora de cuero', weight: 0.7, kind: 'misc', qty: 1 },
-        { id: 'berries_start', name: 'Bayas silvestres', weight: 0.2, kind: 'food', hungerRestore: 14, qty: 2 }
+        {
+          id: 'berries_start',
+          name: 'Bayas silvestres',
+          weight: 0.2,
+          kind: 'food',
+          hungerRestore: 14,
+          qty: 2
+        },
+        {
+          id: 'bandage_linen',
+          name: 'Vendaje de lino',
+          weight: 0.2,
+          kind: 'herb',
+          healthRestore: 32,
+          qty: 1
+        }
       ]
     }
   };
 }
 
 function loadSnapshot(): WorldSnapshot {
+  const fallback = createInitialSnapshot();
   try {
     const raw = localStorage.getItem(SNAPSHOT_KEY);
-    if (raw) return JSON.parse(raw) as WorldSnapshot;
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<WorldSnapshot>;
+      return {
+        day: parsed.day ?? fallback.day,
+        minutesOfDay: parsed.minutesOfDay ?? fallback.minutesOfDay,
+        totalMinutes: parsed.totalMinutes ?? fallback.totalMinutes,
+        player: {
+          ...fallback.player,
+          ...(parsed.player ?? {}),
+          health: parsed.player?.health ?? 100
+        }
+      };
+    }
   } catch {
     // noop
   }
-  return createInitialSnapshot();
+  return fallback;
 }
 
 function calcWeight(items: Item[]): number {
@@ -68,9 +106,9 @@ function removeOneFromList(list: Item[], id: string): { next: Item[]; removed: I
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const worldRef = useRef<WorldManager>(new WorldManager());
+  const entitiesRef = useRef<EntityManager>(new EntityManager());
   const stateRef = useRef<WorldSnapshot>(loadSnapshot());
 
-  // Referencias de entrada y simulación sin provocar re-renders a 60 FPS
   const joyRef = useRef({ dx: 0, dy: 0 });
   const keysRef = useRef<Set<string>>(new Set());
   const aimPointerRef = useRef<{ id: number | null; x: number; y: number }>({
@@ -79,18 +117,21 @@ export default function App() {
     y: 0
   });
   const ripplesRef = useRef<NoiseRipple[]>([]);
+  const attackArcsRef = useRef<AttackArc[]>([]);
+  const attackCooldownRef = useRef(0);
   const stepDistRef = useRef(0);
   const visibleRef = useRef<Set<string>>(new Set());
   const lastVisRef = useRef({ x: -999, y: -999, angle: -999, force: true });
   const activeChestPosRef = useRef<{ tx: number; ty: number } | null>(null);
 
-  // Estado sincronizado con la interfaz React (HUD)
   const [hudTick, setHudTick] = useState(0);
   const [fps, setFps] = useState(0);
   const [nearbyAction, setNearbyAction] = useState<NearbyAction | null>(null);
-  const [modalMode, setModalMode] = useState<'none' | 'inventory' | 'chest'>('none');
+  const [hostileNear, setHostileNear] = useState(false);
+  const [modalMode, setModalMode] = useState<'none' | 'inventory' | 'chest' | 'dialogue'>('none');
+  const [dialogueState, setDialogueState] = useState({ speaker: '', text: '' });
   const [statusMessage, setStatusMessage] = useState<string | null>(
-    'Acércate a la puerta o explora hacia la grieta arcana'
+    'Habla con Maren al sur o explora la grieta en sigilo'
   );
 
   const modalModeRef = useRef(modalMode);
@@ -100,7 +141,12 @@ export default function App() {
     setStatusMessage(msg);
     window.setTimeout(() => {
       setStatusMessage((curr) => (curr === msg ? null : curr));
-    }, 2800);
+    }, 3000);
+  };
+
+  const emitNoise = (x: number, y: number, maxRadius: number, alpha: number) => {
+    ripplesRef.current.push({ x, y, radius: 0.18, maxRadius, alpha });
+    entitiesRef.current.notifyNoise(x, y, maxRadius);
   };
 
   const persistAll = () => {
@@ -113,6 +159,23 @@ export default function App() {
   };
 
   const findNearbyAction = (player: PlayerState): NearbyAction | null => {
+    // 1. Priorizar diálogo con aldeano cercano
+    for (const e of entitiesRef.current.entities) {
+      if (e.kind === 'villager') {
+        const d = Math.hypot(e.x - player.x, e.y - player.y);
+        if (d <= 2.1) {
+          return {
+            tx: Math.floor(e.x),
+            ty: Math.floor(e.y),
+            type: 'talk',
+            label: `Hablar: ${e.name.split(',')[0]}`,
+            entityId: e.id
+          };
+        }
+      }
+    }
+
+    // 2. Objetos del entorno
     const world = worldRef.current;
     const fx = Math.floor(player.x + Math.cos(player.lookAngle) * 0.95);
     const fy = Math.floor(player.y + Math.sin(player.lookAngle) * 0.95);
@@ -137,21 +200,115 @@ export default function App() {
         return { tx: c.tx, ty: c.ty, type: 'door', label: 'Cerrar puerta' };
       }
       if (tile.obj === 'chest') {
-        return { tx: c.tx, ty: c.ty, type: 'chest', label: 'Saquear cofre' };
+        return { tx: c.tx, ty: c.ty, type: 'chest', label: 'Abrir arcón' };
       }
       if (tile.obj === 'bush' && tile.hasBerries) {
         return { tx: c.tx, ty: c.ty, type: 'bush', label: 'Recolectar bayas' };
       }
       if (tile.obj === 'rift') {
-        return { tx: c.tx, ty: c.ty, type: 'rift', label: 'Examinar grieta' };
+        return { tx: c.tx, ty: c.ty, type: 'rift', label: 'Sondear grieta' };
       }
     }
     return null;
   };
 
+  const handleAttack = () => {
+    const p = stateRef.current.player;
+    if (p.health <= 0 || attackCooldownRef.current > 0) return;
+    attackCooldownRef.current = 0.55;
+
+    const hasKnife = p.inventory.some((i) => i.id === 'knife');
+    const damage = hasKnife ? 26 : 12;
+
+    // Si hay un hostil muy cerca, girar automáticamente hacia él
+    const target = entitiesRef.current.findClosestHostile(p.x, p.y, 2.2);
+    if (target) {
+      p.lookAngle = Math.atan2(target.y - p.y, target.x - p.x);
+    }
+
+    p.energy = Math.max(0, p.energy - 5);
+    attackArcsRef.current.push({
+      x: p.x,
+      y: p.y,
+      angle: p.lookAngle,
+      life: 0.22,
+      maxLife: 0.22,
+      color: hasKnife ? '#f5ebd0' : '#b8c4d4'
+    });
+    emitNoise(p.x, p.y, 2.8, 0.55);
+
+    let hitSomething = false;
+    for (const e of [...entitiesRef.current.entities]) {
+      if (e.kind === 'villager') continue;
+      const dx = e.x - p.x;
+      const dy = e.y - p.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 1.85) continue;
+      const diff = Math.abs(normalizeAngle(Math.atan2(dy, dx) - p.lookAngle));
+      if (diff <= 1.15) {
+        hitSomething = true;
+        const killed = entitiesRef.current.damageEntity(e.id, damage, p.x, p.y);
+        if (killed) {
+          if (killed.kind === 'stalker') {
+            p.inventory = addItemToList(p.inventory, {
+              id: 'eclipse_shard',
+              name: 'Esquirla del Eclipse',
+              weight: 0.3,
+              kind: 'misc',
+              qty: 1
+            });
+            notify(`Abatiste a ${killed.name} (+Esquirla del Eclipse)`);
+          } else {
+            p.inventory = addItemToList(p.inventory, {
+              id: 'bandage_linen',
+              name: 'Vendaje de lino',
+              weight: 0.2,
+              kind: 'herb',
+              healthRestore: 32,
+              qty: 1
+            });
+            notify(`Abatiste a ${killed.name} (+Vendaje de lino)`);
+          }
+          persistAll();
+        } else {
+          notify(`Golpeaste a ${e.name} (-${damage})`);
+        }
+        break;
+      }
+    }
+
+    if (!hitSomething) {
+      notify(hasKnife ? 'Tajo al aire' : 'Golpe fallido');
+    }
+    setHudTick((t) => t + 1);
+  };
+
   const handleTriggerAction = () => {
     const action = findNearbyAction(stateRef.current.player);
     if (!action) return;
+
+    if (action.type === 'talk' && action.entityId) {
+      const npc = entitiesRef.current.entities.find((e) => e.id === action.entityId);
+      if (!npc) return;
+      let text = npc.dialogue ?? 'Los caminos están silenciosos.';
+      if (!npc.gaveGift) {
+        npc.gaveGift = true;
+        stateRef.current.player.inventory = addItemToList(stateRef.current.player.inventory, {
+          id: 'bandage_linen',
+          name: 'Vendaje de lino',
+          weight: 0.2,
+          kind: 'herb',
+          healthRestore: 32,
+          qty: 1
+        });
+        text += ' Toma este vendaje de lino; en la cabaña encontrarás un cuchillo viejo dentro del arcón.';
+        persistAll();
+      }
+      setDialogueState({ speaker: npc.name, text });
+      setModalMode('dialogue');
+      return;
+    }
+
     const world = worldRef.current;
     const tile = world.getTileIfLoaded(action.tx, action.ty);
     if (!tile) return;
@@ -160,13 +317,7 @@ export default function App() {
       tile.obj = tile.obj === 'door_closed' ? 'door_open' : 'door_closed';
       world.markDirty(action.tx, action.ty);
       lastVisRef.current.force = true;
-      ripplesRef.current.push({
-        x: action.tx + 0.5,
-        y: action.ty + 0.5,
-        radius: 0.2,
-        maxRadius: 3.2,
-        alpha: 0.75
-      });
+      emitNoise(action.tx + 0.5, action.ty + 0.5, 3.4, 0.72);
       notify(tile.obj === 'door_open' ? 'Puerta abierta' : 'Puerta cerrada');
       persistAll();
     } else if (action.type === 'chest') {
@@ -187,7 +338,7 @@ export default function App() {
       persistAll();
     } else if (action.type === 'rift') {
       stateRef.current.player.magic = Math.min(100, stateRef.current.player.magic + 15);
-      notify('El aire vibra con energía residual del imperio caído');
+      notify('La fisura resuena con un pulso frío del antiguo imperio');
     }
 
     setHudTick((t) => t + 1);
@@ -209,8 +360,10 @@ export default function App() {
     window.addEventListener('resize', resize);
 
     const onKeyDown = (e: KeyboardEvent) => {
-      keysRef.current.add(e.key.toLowerCase());
-      if (e.key.toLowerCase() === 'e') handleTriggerAction();
+      const k = e.key.toLowerCase();
+      keysRef.current.add(k);
+      if (k === 'e') handleTriggerAction();
+      if (k === ' ') handleAttack();
     };
     const onKeyUp = (e: KeyboardEvent) => keysRef.current.delete(e.key.toLowerCase());
     window.addEventListener('keydown', onKeyDown);
@@ -248,12 +401,16 @@ export default function App() {
       const snap = stateRef.current;
       const p = snap.player;
       const world = worldRef.current;
+      const entMgr = entitiesRef.current;
 
       world.updateStreaming(p.x, p.y, snap.totalMinutes);
 
-      // Si un menú está abierto, pausar simulación física y tiempo
-      if (modalModeRef.current === 'none') {
-        // 1. Entrada combinada (joystick táctil + teclado WASD)
+      if (modalModeRef.current === 'none' && p.health > 0) {
+        if (attackCooldownRef.current > 0) {
+          attackCooldownRef.current = Math.max(0, attackCooldownRef.current - dt);
+        }
+
+        // 1. Movimiento del jugador
         let sdx = joyRef.current.dx;
         let sdy = joyRef.current.dy;
         if (keysRef.current.has('w')) sdy -= 1;
@@ -274,6 +431,7 @@ export default function App() {
           let speed = p.sneaking ? 1.85 : 3.4;
           if (weight > p.maxWeight) speed *= 0.62;
           if (p.energy < 20) speed *= 0.72;
+          if (p.health < 35) speed *= 0.82;
 
           const moveDist = speed * Math.min(mag, 1) * dt;
           const nextX = p.x + vx * moveDist;
@@ -282,28 +440,20 @@ export default function App() {
           if (canWalkTo(nextX, p.y)) p.x = nextX;
           if (canWalkTo(p.x, nextY)) p.y = nextY;
 
-          // Si no está arrastrando el lado derecho, orientar mirada al movimiento
           if (aimPointerRef.current.id === null) {
             p.lookAngle = Math.atan2(vy, vx);
           }
 
-          // Consumo de energía y emisión de ondas de ruido
           p.energy = Math.max(0, p.energy - dt * (p.sneaking ? 0.35 : 0.75));
           stepDistRef.current += moveDist;
           const stepThreshold = p.sneaking ? 2.1 : 1.15;
           if (stepDistRef.current >= stepThreshold) {
             stepDistRef.current = 0;
-            ripplesRef.current.push({
-              x: p.x,
-              y: p.y,
-              radius: 0.15,
-              maxRadius: p.sneaking ? 1.1 : 2.7,
-              alpha: p.sneaking ? 0.32 : 0.55
-            });
+            emitNoise(p.x, p.y, p.sneaking ? 1.0 : 2.8, p.sneaking ? 0.28 : 0.55);
           }
         }
 
-        // 2. Paso del tiempo (1 segundo real = 2 minutos de juego)
+        // 2. Reloj de juego
         const gameMinDelta = dt * 2;
         snap.totalMinutes += gameMinDelta;
         snap.minutesOfDay += gameMinDelta;
@@ -312,7 +462,7 @@ export default function App() {
           snap.day += 1;
         }
 
-        // 3. Moodles pasivos (hambre, fatiga y proximidad a grieta arcana)
+        // 3. Moodles y grietas cercanas
         p.hunger = Math.min(100, p.hunger + gameMinDelta * 0.045);
         p.energy = Math.max(0, p.energy - gameMinDelta * 0.025);
 
@@ -335,7 +485,26 @@ export default function App() {
           p.magic = Math.max(0, p.magic - dt * 0.45);
         }
 
-        // 4. Actualizar ondas de ruido
+        if (p.magic >= 95) {
+          p.health = Math.max(0, p.health - dt * 2.5);
+        }
+
+        // 4. Actualización de entidades vivas (IA, visión, oído y combate)
+        entMgr.update(dt, world, p, (dmg, sourceName) => {
+          p.health = Math.max(0, p.health - dmg);
+          attackArcsRef.current.push({
+            x: p.x,
+            y: p.y,
+            angle: p.lookAngle + Math.PI,
+            life: 0.25,
+            maxLife: 0.25,
+            color: '#c9385b'
+          });
+          notify(`${sourceName} te hirió (-${dmg} salud)`);
+          setHudTick((t) => t + 1);
+        });
+
+        // 5. Ondas de sonido y arcos de tajo
         for (let i = ripplesRef.current.length - 1; i >= 0; i--) {
           const r = ripplesRef.current[i];
           r.radius += dt * 3.5;
@@ -344,9 +513,15 @@ export default function App() {
             ripplesRef.current.splice(i, 1);
           }
         }
+
+        for (let i = attackArcsRef.current.length - 1; i >= 0; i--) {
+          const a = attackArcsRef.current[i];
+          a.life -= dt;
+          if (a.life <= 0) attackArcsRef.current.splice(i, 1);
+        }
       }
 
-      // 5. Recalcular cono de visión solo cuando hay movimiento o giro
+      // 6. Visibilidad
       const lv = lastVisRef.current;
       if (
         lv.force ||
@@ -360,28 +535,29 @@ export default function App() {
         lv.force = false;
       }
 
-      // 6. Render isométrico
+      // 7. Render
       renderGame(
         ctx,
         window.innerWidth,
         window.innerHeight,
         world,
         p,
+        entMgr.entities,
         visibleRef.current,
         ripplesRef.current,
+        attackArcsRef.current,
         snap.minutesOfDay,
         now / 1000
       );
 
-      // Refrescar HUD ~5 veces por segundo
       hudAccum += dt;
       if (hudAccum >= 0.2) {
         hudAccum = 0;
         setNearbyAction(findNearbyAction(p));
+        setHostileNear(entMgr.findClosestHostile(p.x, p.y, 2.8) !== null);
         setHudTick((t) => t + 1);
       }
 
-      // Autoguardado cada 8 segundos
       saveAccum += dt;
       if (saveAccum >= 8) {
         saveAccum = 0;
@@ -401,7 +577,6 @@ export default function App() {
     };
   }, []);
 
-  // Arrastre en el canvas para girar el cono de visión
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (modalMode !== 'none') return;
     if (aimPointerRef.current.id !== null) return;
@@ -425,7 +600,6 @@ export default function App() {
     }
   };
 
-  // Acciones de inventario, descanso y cofre
   const getActiveChestTile = () => {
     const pos = activeChestPosRef.current;
     if (!pos) return null;
@@ -437,6 +611,7 @@ export default function App() {
     const { next, removed } = removeOneFromList(p.inventory, itemId);
     if (!removed) return;
     p.inventory = next;
+    if (removed.healthRestore) p.health = Math.min(100, p.health + removed.healthRestore);
     if (removed.hungerRestore) p.hunger = Math.max(0, p.hunger - removed.hungerRestore);
     if (removed.magicRestore) p.magic = Math.max(0, p.magic - removed.magicRestore);
     if (removed.energyRestore) p.energy = Math.min(100, p.energy + removed.energyRestore);
@@ -486,6 +661,10 @@ export default function App() {
 
   const handleRest = () => {
     const snap = stateRef.current;
+    if (entitiesRef.current.findClosestHostile(snap.player.x, snap.player.y, 4.5)) {
+      notify('No puedes descansar con una amenaza acechando cerca');
+      return;
+    }
     snap.totalMinutes += 120;
     snap.minutesOfDay += 120;
     if (snap.minutesOfDay >= 1440) {
@@ -495,13 +674,28 @@ export default function App() {
     snap.player.energy = Math.min(100, snap.player.energy + 35);
     snap.player.hunger = Math.min(100, snap.player.hunger + 10);
     snap.player.magic = Math.max(0, snap.player.magic - 10);
+    snap.player.health = Math.min(100, snap.player.health + 8);
     notify('Descansaste 2 horas');
+    persistAll();
+    setHudTick((t) => t + 1);
+  };
+
+  const handleRespawn = () => {
+    const p = stateRef.current.player;
+    p.x = 7.5;
+    p.y = 7.2;
+    p.health = 70;
+    p.energy = 60;
+    p.magic = 5;
+    lastVisRef.current.force = true;
+    notify('Despertaste maltrecho dentro de la cabaña');
     persistAll();
     setHudTick((t) => t + 1);
   };
 
   const handleResetWorld = () => {
     worldRef.current.clearAllSaved();
+    entitiesRef.current.reset();
     try {
       localStorage.removeItem(SNAPSHOT_KEY);
     } catch {
@@ -510,11 +704,10 @@ export default function App() {
     stateRef.current = createInitialSnapshot();
     lastVisRef.current.force = true;
     setModalMode('none');
-    notify('Nuevo mundo generado');
+    notify('Nueva crónica sellada');
     setHudTick((t) => t + 1);
   };
 
-  // Variable usada para refrescar HUD
   void hudTick;
   const snap = stateRef.current;
   const chunkCoord = worldToChunk(snap.player.x, snap.player.y);
@@ -539,13 +732,17 @@ export default function App() {
         player={snap.player}
         currentWeight={calcWeight(snap.player.inventory)}
         nearbyAction={nearbyAction}
+        hostileNear={hostileNear}
         statusMessage={statusMessage}
         modalMode={modalMode}
+        dialogueSpeaker={dialogueState.speaker}
+        dialogueText={dialogueState.text}
         chestItems={activeChestItems}
         onJoystickChange={(dx, dy) => {
           joyRef.current = { dx, dy };
         }}
         onTriggerAction={handleTriggerAction}
+        onAttack={handleAttack}
         onToggleSneak={() => {
           snap.player.sneaking = !snap.player.sneaking;
           setHudTick((t) => t + 1);
@@ -557,6 +754,7 @@ export default function App() {
         onDropItem={handleDropItem}
         onTakeFromChest={handleTakeFromChest}
         onStoreInChest={handleStoreInChest}
+        onRespawn={handleRespawn}
         onResetWorld={handleResetWorld}
       />
     </div>
