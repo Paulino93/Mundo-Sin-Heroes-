@@ -99,6 +99,16 @@ export function StealthSigil({ size = 15, color = 'currentColor' }: IconProps) {
   );
 }
 
+export function LanternSigil({ size = 15, color = 'currentColor' }: IconProps) {
+  return (
+    <svg {...baseProps(size, color)}>
+      <path d="M9.5 5a2.5 2.5 0 0 1 5 0" />
+      <path d="M7.5 7.5h9l-1 10.5h-7l-1-10.5Z" />
+      <path d="M6.5 7.5h11M7.5 18h9M12 10.5c1.1 1.2 1.4 2.2 1.4 3a1.4 1.4 0 0 1-2.8 0c0-.8.3-1.8 1.4-3Z" />
+    </svg>
+  );
+}
+
 export function CampfireSigil({ size = 15, color = 'currentColor' }: IconProps) {
   return (
     <svg {...baseProps(size, color)}>
@@ -187,7 +197,6 @@ export function AstrolabeStar({ size = 18 }: { size?: number }) {
   );
 }
 
-/* Medallón orgánico de lacre borgoña / obsidiana con cuño hundido y grietas luminosas */
 export function WaxSealMoodle({
   severity,
   size = 46,
@@ -238,14 +247,12 @@ export function WaxSealMoodle({
         viewBox="0 0 60 60"
         style={{ position: 'absolute', inset: 0 }}
       >
-        {/* Silueta irregular de cera derramada */}
         <path
           d="M30 3 C39 2, 49 7, 54 16 C59 24, 57 36, 52 45 C47 54, 37 58, 27 57 C17 56, 7 51, 4 41 C1 31, 4 19, 10 11 C16 5, 22 4, 30 3 Z"
           fill={fillOuter}
           stroke={rimStroke}
           strokeWidth="1.2"
         />
-        {/* Brillo ceroso superior */}
         <path
           d="M15 13 C22 7, 36 6, 45 12"
           fill="none"
@@ -253,7 +260,6 @@ export function WaxSealMoodle({
           strokeWidth="2.2"
           strokeLinecap="round"
         />
-        {/* Cuño circular hundido */}
         <circle
           cx="30"
           cy="30"
@@ -263,7 +269,6 @@ export function WaxSealMoodle({
           strokeWidth="1.1"
           strokeDasharray={severity === 'arcane' ? '3 2' : undefined}
         />
-        {/* Grietas luminosas en estado crítico o saturación arcana */}
         {(severity === 'danger' || severity === 'arcane') && (
           <g
             className="wax-crack-glow"
