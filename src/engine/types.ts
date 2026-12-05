@@ -19,6 +19,7 @@ export interface Item {
   hungerRestore?: number;
   magicRestore?: number;
   energyRestore?: number;
+  healthRestore?: number;
   qty: number;
 }
 
@@ -43,11 +44,37 @@ export interface PlayerState {
   y: number;
   lookAngle: number;
   sneaking: boolean;
+  health: number; // 100 = sano, 0 = caído
   hunger: number; // 0 = lleno, 100 = inanición
   energy: number; // 100 = descansado, 0 = exhausto
   magic: number;  // 0 = estable, 100 = saturación crítica
   maxWeight: number;
   inventory: Item[];
+}
+
+export type EntityKind = 'villager' | 'bandit' | 'stalker';
+export type EntityAIState = 'idle' | 'patrol' | 'investigate' | 'chase';
+
+export interface Entity {
+  id: string;
+  name: string;
+  kind: EntityKind;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  lookAngle: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  aiState: EntityAIState;
+  targetX: number;
+  targetY: number;
+  alertTimer: number;
+  attackCooldown: number;
+  hitFlash: number;
+  dialogue?: string;
+  gaveGift?: boolean;
 }
 
 export interface NoiseRipple {
@@ -58,11 +85,21 @@ export interface NoiseRipple {
   alpha: number;
 }
 
+export interface AttackArc {
+  x: number;
+  y: number;
+  angle: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
 export interface NearbyAction {
   tx: number;
   ty: number;
-  type: 'door' | 'chest' | 'bush' | 'rift';
+  type: 'door' | 'chest' | 'bush' | 'rift' | 'talk' | 'attack';
   label: string;
+  entityId?: string;
 }
 
 export interface WorldSnapshot {
