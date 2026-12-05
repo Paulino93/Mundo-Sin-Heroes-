@@ -13,6 +13,7 @@ import {
   HealthSigil,
   HungerSigil,
   KeySigil,
+  LanternSigil,
   MagicSigil,
   MoonSigil,
   StealthSigil,
@@ -41,6 +42,7 @@ interface HudProps {
   onTriggerAction: () => void;
   onAttack: () => void;
   onToggleSneak: () => void;
+  onToggleLantern: () => void;
   onRest: () => void;
   onOpenInventory: () => void;
   onCloseModal: () => void;
@@ -104,6 +106,7 @@ export function HudOverlay(props: HudProps) {
     onTriggerAction,
     onAttack,
     onToggleSneak,
+    onToggleLantern,
     onRest,
     onOpenInventory,
     onCloseModal,
@@ -166,7 +169,6 @@ export function HudOverlay(props: HudProps) {
     onJoystickChange(0, 0);
   };
 
-  // Moodles en sellos de lacre
   const moodles: MoodleItem[] = [];
   if (player.health <= 75) {
     moodles.push({
@@ -213,16 +215,16 @@ export function HudOverlay(props: HudProps) {
 
   return (
     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-      {/* PANEL SUPERIOR IZQUIERDO: Edicto cronológico y barras esculpidas */}
+      {/* PANEL SUPERIOR IZQUIERDO */}
       <div
         className="eclipse-parchment"
         style={{
           position: 'absolute',
           top: 12,
           left: 12,
-          padding: '9px 12px 10px',
+          padding: '10px 14px 11px',
           pointerEvents: 'auto',
-          width: 192
+          width: 194
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
@@ -231,10 +233,7 @@ export function HudOverlay(props: HudProps) {
             <span className="eclipse-font-display gold-ink" style={{ fontSize: 12, fontWeight: 700 }}>
               DÍA {day}
             </span>
-            <span
-              className="eclipse-tabular"
-              style={{ fontSize: 12, color: '#cfc4ad', opacity: 0.9 }}
-            >
+            <span className="eclipse-tabular" style={{ fontSize: 12, color: '#cfc4ad', opacity: 0.9 }}>
               {formatClock(minutesOfDay)}
             </span>
           </div>
@@ -320,7 +319,7 @@ export function HudOverlay(props: HudProps) {
         )}
       </div>
 
-      {/* COLUMNA SUPERIOR DERECHA: Moodles en medallones de lacre */}
+      {/* COLUMNA SUPERIOR DERECHA: Moodles en lacre */}
       <div
         style={{
           position: 'absolute',
@@ -352,11 +351,11 @@ export function HudOverlay(props: HudProps) {
           <div
             className="eclipse-parchment"
             style={{
-              padding: '5px 10px',
+              padding: '7px 16px',
               fontSize: 13,
               color: '#f0e4c8',
-              maxWidth: 165,
-              textAlign: 'right'
+              maxWidth: 175,
+              textAlign: 'center'
             }}
           >
             {activeMoodleTip}
@@ -373,7 +372,7 @@ export function HudOverlay(props: HudProps) {
             top: 16,
             left: '50%',
             transform: 'translateX(-50%)',
-            padding: '6px 14px',
+            padding: '7px 18px',
             fontSize: 13,
             fontStyle: 'italic',
             color: '#f2e6ca',
@@ -386,7 +385,7 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
-      {/* JOYSTICK IZQUIERDO: Astrolabio de latón y obsidiana */}
+      {/* JOYSTICK IZQUIERDO: Astrolabio */}
       {modalMode === 'none' && player.health > 0 && (
         <div
           ref={joyRef}
@@ -404,7 +403,6 @@ export function HudOverlay(props: HudProps) {
             transition: 'opacity 0.2s ease'
           }}
         >
-          {/* Marcas cardinales y arco direccional SVG */}
           <svg
             width="118"
             height="118"
@@ -440,7 +438,7 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
-      {/* CONTROLES DERECHOS (separados del joystick en pantalla vertical) */}
+      {/* CONTROLES DERECHOS EN REJILLA COMPACTA 2x2 + CARTELA HERÁLDICA */}
       {modalMode === 'none' && player.health > 0 && (
         <div
           style={{
@@ -450,13 +448,31 @@ export function HudOverlay(props: HudProps) {
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'flex-end',
-            gap: 8,
-            pointerEvents: 'auto',
-            maxWidth: 'calc(100vw - 152px)'
+            gap: 7,
+            pointerEvents: 'auto'
           }}
         >
-          {/* Fila compacta de talismanes utilitarios */}
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {hostileNear && (
+            <button
+              className="talisman-btn is-crimson"
+              style={{ width: 190, height: 38 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onAttack();
+              }}
+            >
+              <BladeSigil size={15} />
+              <span>Asestar golpe</span>
+            </button>
+          )}
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(2, 92px)',
+              gap: 6
+            }}
+          >
             <button
               className={`talisman-btn ${player.sneaking ? 'is-lunar' : ''}`}
               onClick={(e) => {
@@ -466,6 +482,17 @@ export function HudOverlay(props: HudProps) {
             >
               <StealthSigil size={14} />
               <span>Sigilo</span>
+            </button>
+
+            <button
+              className={`talisman-btn ${player.lanternOn ? 'is-amber' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleLantern();
+              }}
+            >
+              <LanternSigil size={14} />
+              <span>Farol</span>
             </button>
 
             <button
@@ -491,22 +518,6 @@ export function HudOverlay(props: HudProps) {
             </button>
           </div>
 
-          {/* Botón rápido de combate cuando hay un hostil cerca */}
-          {hostileNear && (
-            <button
-              className="talisman-btn is-crimson"
-              style={{ height: 38, padding: '0 14px' }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onAttack();
-              }}
-            >
-              <BladeSigil size={15} />
-              <span>Asestar golpe</span>
-            </button>
-          )}
-
-          {/* Cartela Heráldica Contextual con mini sello de lacre incrustado */}
           <button
             className={`heraldic-action-btn ${nearbyAction ? 'is-ready' : ''}`}
             disabled={!nearbyAction}
@@ -558,7 +569,7 @@ export function HudOverlay(props: HudProps) {
               maxWidth: 440,
               maxHeight: '84vh',
               overflowY: 'auto',
-              padding: '16px 16px 18px'
+              padding: '16px 18px 18px'
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
@@ -664,7 +675,7 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
-      {/* MODAL DE DIÁLOGO CON ALDEANO */}
+      {/* MODAL DE DIÁLOGO */}
       {modalMode === 'dialogue' && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
@@ -705,7 +716,7 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
-      {/* PANTALLA DE CAÍDA (SALUD = 0) */}
+      {/* PANTALLA DE CAÍDA */}
       {player.health <= 0 && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
