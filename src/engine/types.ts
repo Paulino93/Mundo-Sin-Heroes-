@@ -44,6 +44,7 @@ export interface PlayerState {
   y: number;
   lookAngle: number;
   sneaking: boolean;
+  lanternOn: boolean;
   health: number; // 100 = sano, 0 = caído
   hunger: number; // 0 = lleno, 100 = inanición
   energy: number; // 100 = descansado, 0 = exhausto
@@ -64,6 +65,7 @@ export interface Entity {
   homeX: number;
   homeY: number;
   lookAngle: number;
+  walkPhase: number;
   hp: number;
   maxHp: number;
   speed: number;
