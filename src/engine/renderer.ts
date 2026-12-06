@@ -402,8 +402,6 @@ function drawBridgeBaseAndBackRails(
   }
 }
 
-/* ==================== ARO DISCRETO DE OBJETIVO (SIN HILO CRUZANDO PANTALLA) ==================== */
-
 function drawTargetRing(
   ctx: CanvasRenderingContext2D,
   camX: number,
@@ -438,6 +436,42 @@ function drawTargetRing(
   ctx.setLineDash(isCombat ? [5, 3] : [4, 4]);
   ctx.beginPath();
   ctx.ellipse(sx, sy, isCombat ? 18 : 21, isCombat ? 9 : 10.5, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Brújula diegética: diminuto rombo dorado orbitando el pie del jugador hacia el destino sellado
+function drawDiegeticCompassPip(
+  ctx: CanvasRenderingContext2D,
+  psx: number,
+  psy: number,
+  player: PlayerState,
+  target: { x: number; y: number },
+  timeSec: number
+) {
+  const dx = target.x - player.x;
+  const dy = target.y - player.y;
+  if (Math.hypot(dx, dy) < 6) return;
+
+  const iso = worldToIso(dx, dy);
+  const ang = Math.atan2(iso.y, iso.x);
+  const px = psx + Math.cos(ang) * 33;
+  const py = psy + Math.sin(ang) * 19;
+  const pulse = 0.7 + Math.sin(timeSec * 3.6) * 0.25;
+
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(ang);
+  ctx.fillStyle = `rgba(246, 224, 162, ${pulse})`;
+  ctx.strokeStyle = 'rgba(12, 10, 18, 0.85)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(6.5, 0);
+  ctx.lineTo(-2.5, -4);
+  ctx.lineTo(-0.5, 0);
+  ctx.lineTo(-2.5, 4);
+  ctx.closePath();
+  ctx.fill();
   ctx.stroke();
   ctx.restore();
 }
@@ -608,6 +642,7 @@ export function renderGame(
   attackArcs: AttackArc[],
   nearbyAction: NearbyAction | null,
   showTargetRing: boolean,
+  trackedTarget: { x: number; y: number } | null,
   minutesOfDay: number,
   totalMinutes: number,
   timeSec: number
@@ -1007,7 +1042,6 @@ export function renderGame(
     }
   }
 
-  // Aro discreto en el suelo bajo el objetivo activo (sin hilo dorado)
   if (showTargetRing && nearbyAction && player.health > 0) {
     drawTargetRing(ctx, camX, camY, nearbyAction, entities, timeSec);
   }
@@ -1031,7 +1065,7 @@ export function renderGame(
 
     if (!isVisible && dist > 2.4) continue;
 
-    if (e.kind === 'villager' && isVisible) {
+    if ((e.kind === 'villager' || e.kind === 'merchant') && isVisible) {
       lights.push({
         sx: esx + 6,
         sy: esy - 16,
@@ -1045,7 +1079,9 @@ export function renderGame(
       draw: () => {
         if (!isVisible) ctx.globalAlpha = 0.28;
 
-        if (isVisible && e.kind !== 'villager') {
+        const friendly = e.kind === 'villager' || e.kind === 'merchant';
+
+        if (isVisible && !friendly) {
           const leftIso = worldToIso(
             Math.cos(e.lookAngle - 0.7),
             Math.sin(e.lookAngle - 0.7)
@@ -1072,19 +1108,38 @@ export function renderGame(
           ctx.fill();
         }
 
-        if (e.kind === 'villager') {
+        if (friendly) {
+          const palette =
+            e.role === 'merchant'
+              ? { cloak: '#4d2b45', hood: '#321b2e', trim: '#e6c97a', blade: false }
+              : e.role === 'captain'
+                ? { cloak: '#343c4a', hood: '#571929', trim: '#c7cfd9', blade: true }
+                : e.role === 'herbalist'
+                  ? { cloak: '#2c423b', hood: '#1e2c2b', trim: '#c699f5', blade: false }
+                  : e.role === 'baker'
+                    ? { cloak: '#5c4632', hood: '#403022', trim: '#e5d3a8', blade: false }
+                    : { cloak: '#3c4a40', hood: '#2b352e', trim: '#8f7a53', blade: false };
+
           drawMedievalFigure(
             ctx,
             esx,
             esy,
             e.walkPhase,
             false,
-            '#3c4a40',
-            '#2b352e',
-            '#8f7a53',
+            palette.cloak,
+            palette.hood,
+            palette.trim,
             e.lookAngle,
-            { hasLantern: true, hitFlash: e.hitFlash > 0, timeSec }
+            { hasLantern: true, hasBlade: palette.blade, hitFlash: e.hitFlash > 0, timeSec }
           );
+
+          // Símbolo discreto sobre comerciantes para distinguirlos a distancia
+          if (e.kind === 'merchant' && isVisible) {
+            ctx.fillStyle = '#f2da99';
+            ctx.font = 'bold 10px Cinzel, serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('◆', esx, esy - 41);
+          }
         } else if (e.kind === 'bandit') {
           drawMedievalFigure(
             ctx,
@@ -1127,7 +1182,7 @@ export function renderGame(
           ctx.fill();
         }
 
-        if (isVisible && e.kind !== 'villager') {
+        if (isVisible && !friendly) {
           if (e.aiState === 'chase' || e.aiState === 'investigate' || e.aiState === 'flee') {
             ctx.font = 'bold 14px Cinzel, serif';
             ctx.textAlign = 'center';
@@ -1274,7 +1329,7 @@ export function renderGame(
     ctx.fill();
   }
 
-  // 6. Luciérnagas brillando sobre la oscuridad nocturna
+  // 6. Luciérnagas
   const ffVis = getFireflyVisibility(minutesOfDay);
   for (const node of fireflies) {
     for (let i = 0; i < node.count; i++) {
@@ -1310,6 +1365,11 @@ export function renderGame(
         ctx.fill();
       }
     }
+  }
+
+  // Brújula diegética (sobre la oscuridad para que siempre guíe de noche)
+  if (showTargetRing && trackedTarget && player.health > 0) {
+    drawDiegeticCompassPip(ctx, psx, psy, player, trackedTarget, timeSec);
   }
 
   // Siluetas reveladas por el Edicto de Vigía
