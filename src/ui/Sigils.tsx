@@ -43,6 +43,16 @@ export function GearSigil({ size = 14, color = '#c4b287' }: IconProps) {
   );
 }
 
+export function CodexSigil({ size = 15, color = '#e6d4a3' }: IconProps) {
+  return (
+    <svg {...baseProps(size, color)}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m15.2 8.8-2 5.2-5.2 2 2-5.2 5.2-2Z" />
+      <circle cx="12" cy="12" r="1.1" />
+    </svg>
+  );
+}
+
 export function HealthSigil({ size = 18, color = '#f0deb0' }: IconProps) {
   return (
     <svg {...baseProps(size, color)}>
