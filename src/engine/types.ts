@@ -15,7 +15,15 @@ export type TileObjectType =
   | 'campfire'
   | 'campfire_out'
   | 'brazier'
-  | 'stakes';
+  | 'stakes'
+  | 'market_stall'
+  | 'well'
+  | 'oven'
+  | 'lamp_post'
+  | 'cart'
+  | 'wheat'
+  | 'fence'
+  | 'barrel';
 
 export type TileEdictType = 'none' | 'silence' | 'watcher' | 'repel';
 
@@ -64,17 +72,26 @@ export interface PlayerState {
   lookAngle: number;
   sneaking: boolean;
   lanternOn: boolean;
-  health: number; // 100 = sano, 0 = caído
-  hunger: number; // 0 = lleno, 100 = inanición
-  energy: number; // 100 = descansado, 0 = exhausto
-  magic: number;  // 0 = estable, 100 = saturación crítica
+  health: number;
+  hunger: number;
+  energy: number;
+  magic: number;
   nightVisionUntilMin: number;
   maxWeight: number;
   inventory: Item[];
 }
 
-export type EntityKind = 'villager' | 'merchant' | 'bandit' | 'stalker';
-export type EntityRole = 'carbonero' | 'baker' | 'captain' | 'merchant' | 'herbalist';
+export type EntityKind = 'villager' | 'merchant' | 'guard' | 'bandit' | 'stalker';
+export type EntityRole =
+  | 'carbonero'
+  | 'baker'
+  | 'captain'
+  | 'merchant'
+  | 'herbalist'
+  | 'smith'
+  | 'alchemist'
+  | 'guard'
+  | 'townsfolk';
 export type EntityAIState = 'idle' | 'patrol' | 'investigate' | 'chase' | 'flee';
 
 export interface Entity {
@@ -87,6 +104,10 @@ export interface Entity {
   y: number;
   homeX: number;
   homeY: number;
+  workX?: number;
+  workY?: number;
+  restX?: number;
+  restY?: number;
   lookAngle: number;
   walkPhase: number;
   hp: number;
@@ -99,6 +120,8 @@ export interface Entity {
   attackCooldown: number;
   hitFlash: number;
   revealedUntilSec: number;
+  murmur?: string;
+  murmurTimer?: number;
   dialogue?: string;
   gaveGift?: boolean;
 }
@@ -143,7 +166,7 @@ export interface NearbyAction {
 
 export interface WorldSnapshot {
   day: number;
-  minutesOfDay: number; // 0 - 1439
+  minutesOfDay: number;
   totalMinutes: number;
   player: PlayerState;
 }
