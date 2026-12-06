@@ -54,6 +54,7 @@ export interface Chunk {
   cx: number;
   cy: number;
   lastVisitedMin: number;
+  landmarkVersion?: number;
   tiles: Tile[];
 }
 
@@ -72,13 +73,16 @@ export interface PlayerState {
   inventory: Item[];
 }
 
-export type EntityKind = 'villager' | 'bandit' | 'stalker';
+export type EntityKind = 'villager' | 'merchant' | 'bandit' | 'stalker';
+export type EntityRole = 'carbonero' | 'baker' | 'captain' | 'merchant' | 'herbalist';
 export type EntityAIState = 'idle' | 'patrol' | 'investigate' | 'chase' | 'flee';
 
 export interface Entity {
   id: string;
   name: string;
   kind: EntityKind;
+  role?: EntityRole;
+  regionId?: string;
   x: number;
   y: number;
   homeX: number;
