@@ -1,7 +1,7 @@
 import type { AttackArc, Entity, NoiseRipple, PlayerState, TileEdictType } from './types';
 import type { WorldManager } from './world';
 import { CONE_HALF_ANGLE, TILE_H, TILE_W, tileKey, worldToIso } from './vision';
-import { getSpriteAtlas, type Sprite } from './sprites';
+import { getRockVariant, getSpriteAtlas, tileHash, type Sprite } from './sprites';
 
 interface Drawable {
   depth: number;
@@ -42,10 +42,6 @@ function drawSprite(ctx: CanvasRenderingContext2D, sp: Sprite, sx: number, sy: n
   ctx.drawImage(sp.canvas, Math.round(sx - sp.ax), Math.round(sy - sp.ay));
 }
 
-function tileHash(tx: number, ty: number): number {
-  return Math.abs((Math.imul(tx, 73856093) ^ Math.imul(ty, 19349663)) >>> 0);
-}
-
 function getNightOverlayAlpha(minutesOfDay: number): number {
   const hour = minutesOfDay / 60;
   if (hour >= 7 && hour <= 17) return 0.08;
@@ -54,7 +50,6 @@ function getNightOverlayAlpha(minutesOfDay: number): number {
   return 0.76 - ((hour - 5) / 2) * 0.68;
 }
 
-// Intensidad de luciérnagas: tenues de día en claros sombríos, luminosas del ocaso al alba
 function getFireflyVisibility(minutesOfDay: number): number {
   const hour = minutesOfDay / 60;
   if (hour >= 19 || hour < 5.5) return 1.0;
@@ -306,10 +301,14 @@ export function renderGame(
 
       if (!isVisible) ctx.globalAlpha = 1;
 
-      // Luciérnagas en puntos selectos (lagos, zarzales, hongos lívidos y algunos claros)
+      const rockKind = tile.obj === 'rock' ? getRockVariant(tx, ty) : null;
+
+      // Luciérnagas en puntos selectos (lagos, zarzales, hongos lívidos, obsidiana y claros)
       if (isVisible) {
         if (tile.obj === 'stump' && tile.hasMushrooms) {
           fireflies.push({ sx, sy: sy - 10, seed: h, count: 2, tint: 'arcane' });
+        } else if (rockKind === 'obsidian') {
+          fireflies.push({ sx, sy: sy - 18, seed: h, count: 1, tint: 'arcane' });
         } else if (tile.obj === 'bush' && h % 3 === 0) {
           fireflies.push({ sx, sy: sy - 14, seed: h, count: 2, tint: 'warm' });
         } else if (tile.ground === 'water' && h % 7 === 0) {
@@ -341,6 +340,13 @@ export function renderGame(
             sy: sy - 18,
             radius: 112 * (0.92 + Math.sin(timeSec * 4) * 0.08),
             warmColor: 'rgba(182, 92, 255, 0.16)'
+          });
+        } else if (rockKind === 'obsidian' && isVisible) {
+          lights.push({
+            sx,
+            sy: sy - 14,
+            radius: 62,
+            warmColor: 'rgba(156, 126, 224, 0.09)'
           });
         } else if (objType === 'campfire' && isVisible) {
           lights.push({
@@ -405,7 +411,15 @@ export function renderGame(
             } else if (objType === 'chest') {
               drawSprite(ctx, atlas.chest, sx, sy);
             } else if (objType === 'rock') {
-              drawSprite(ctx, atlas.rock, sx, sy);
+              const rockSp =
+                rockKind === 'obsidian'
+                  ? atlas.rockObsidian
+                  : rockKind === 'iron'
+                    ? atlas.rockIron
+                    : rockKind === 'flint'
+                      ? atlas.rockFlint
+                      : atlas.rockBoulder;
+              drawSprite(ctx, rockSp, sx, sy);
             } else if (objType === 'bush') {
               drawSprite(
                 ctx,
@@ -414,15 +428,19 @@ export function renderGame(
                 sy
               );
             } else if (objType === 'tree') {
-              const treeKind = h % 10;
+              const treeKind = h % 12;
               const treeSp =
-                treeKind <= 3
+                treeKind <= 2
                   ? atlas.treePine
-                  : treeKind <= 6
+                  : treeKind <= 4
                     ? atlas.treeOak
-                    : treeKind <= 8
-                      ? atlas.treeDead
-                      : atlas.treeCursed;
+                    : treeKind <= 6
+                      ? atlas.treeWillow
+                      : treeKind <= 8
+                        ? atlas.treeBirch
+                        : treeKind <= 10
+                          ? atlas.treeDead
+                          : atlas.treeCursed;
               drawSprite(ctx, treeSp, sx, sy);
             } else if (objType === 'stump') {
               drawSprite(
@@ -759,7 +777,6 @@ export function renderGame(
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(lc, 0, 0, width, height);
 
-  // Resplandores cálidos y arcanos
   for (const lt of lights) {
     if (!lt.warmColor) continue;
     const glow = ctx.createRadialGradient(lt.sx, lt.sy, 4, lt.sx, lt.sy, lt.radius * 0.78);
@@ -779,7 +796,8 @@ export function renderGame(
       const spd = 0.65 + ((node.seed + i * 19) % 7) * 0.11;
       const fx = node.sx + Math.sin(timeSec * spd + p) * 14 + Math.cos(timeSec * 0.45 + p) * 5;
       const fy = node.sy + Math.cos(timeSec * spd * 1.25 + p) * 8 - 4;
-      const pulse = 0.22 + 0.78 * Math.pow(0.5 + 0.5 * Math.sin(timeSec * (2.1 + i * 0.6) + p * 2), 2);
+      const pulse =
+        0.22 + 0.78 * Math.pow(0.5 + 0.5 * Math.sin(timeSec * (2.1 + i * 0.6) + p * 2), 2);
       const alpha = pulse * ffVis;
 
       if (alpha < 0.08) continue;
@@ -808,7 +826,7 @@ export function renderGame(
     }
   }
 
-  // Siluetas reveladas por el Edicto de Vigía a través de paredes y oscuridad
+  // Siluetas reveladas por el Edicto de Vigía
   for (const rev of revealedThroughFog) {
     const pulse = 0.65 + Math.sin(timeSec * 6) * 0.3;
     ctx.save();
