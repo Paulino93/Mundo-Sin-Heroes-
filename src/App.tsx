@@ -116,6 +116,24 @@ function removeOneFromList(list: Item[], id: string): { next: Item[]; removed: I
   return { next, removed };
 }
 
+function hasClearStrikePath(
+  world: WorldManager,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): boolean {
+  for (let i = 1; i <= 4; i++) {
+    const t = i / 5;
+    const tile = world.getTileIfLoaded(Math.floor(x0 + (x1 - x0) * t), Math.floor(y0 + (y1 - y0) * t));
+    if (!tile) return false;
+    if (tile.obj === 'wall' || tile.obj === 'wood_wall' || tile.obj === 'door_closed') {
+      return false;
+    }
+  }
+  return true;
+}
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const worldRef = useRef<WorldManager>(new WorldManager());
@@ -142,14 +160,11 @@ export default function App() {
   const [hudTick, setHudTick] = useState(0);
   const [fps, setFps] = useState(0);
   const [nearbyAction, setNearbyAction] = useState<NearbyAction | null>(null);
-  const [hostileNear, setHostileNear] = useState(false);
   const [modalMode, setModalMode] = useState<'none' | 'inventory' | 'chest' | 'dialogue' | 'craft'>(
     'none'
   );
   const [dialogueState, setDialogueState] = useState({ speaker: '', text: '' });
-  const [statusMessage, setStatusMessage] = useState<string | null>(
-    'La Corona del Eclipse responde a tu entorno'
-  );
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const modalModeRef = useRef(modalMode);
   modalModeRef.current = modalMode;
@@ -216,6 +231,21 @@ export default function App() {
   };
 
   const findNearbyAction = (player: PlayerState): NearbyAction | null => {
+    const world = worldRef.current;
+
+    // 1. Prioridad máxima: enemigo hostil en alcance despejado (combate unificado)
+    const hostile = entitiesRef.current.findClosestHostile(player.x, player.y, 2.35);
+    if (hostile && hasClearStrikePath(world, player.x, player.y, hostile.x, hostile.y)) {
+      return {
+        tx: Math.floor(hostile.x),
+        ty: Math.floor(hostile.y),
+        type: 'attack',
+        label: `Atacar: ${hostile.name.split(' ')[0]}`,
+        entityId: hostile.id
+      };
+    }
+
+    // 2. Diálogo con aldeano cercano
     for (const e of entitiesRef.current.entities) {
       if (e.kind === 'villager') {
         const d = Math.hypot(e.x - player.x, e.y - player.y);
@@ -231,7 +261,7 @@ export default function App() {
       }
     }
 
-    const world = worldRef.current;
+    // 3. Objetos, recolección y estructuras
     const ptx = Math.floor(player.x);
     const pty = Math.floor(player.y);
     const lookX = player.x + Math.cos(player.lookAngle) * 0.7;
@@ -318,8 +348,9 @@ export default function App() {
 
   const handleAttack = () => {
     const p = stateRef.current.player;
+    const world = worldRef.current;
     if (p.health <= 0 || attackCooldownRef.current > 0) return;
-    attackCooldownRef.current = 0.55;
+    attackCooldownRef.current = 0.5;
 
     const hasObsidianBlade = p.inventory.some((i) => i.id === 'obsidian_blade');
     const hasIronPick = p.inventory.some((i) => i.id === 'iron_pick');
@@ -336,8 +367,8 @@ export default function App() {
             ? 26
             : 12;
 
-    const target = entitiesRef.current.findClosestHostile(p.x, p.y, 2.2);
-    if (target) {
+    const target = entitiesRef.current.findClosestHostile(p.x, p.y, 2.45);
+    if (target && hasClearStrikePath(world, p.x, p.y, target.x, target.y)) {
       p.lookAngle = Math.atan2(target.y - p.y, target.x - p.x);
     }
 
@@ -366,9 +397,10 @@ export default function App() {
       const dx = e.x - p.x;
       const dy = e.y - p.y;
       const d = Math.hypot(dx, dy);
-      if (d > 1.85) continue;
+      if (d > 2.45) continue;
+      if (!hasClearStrikePath(world, p.x, p.y, e.x, e.y)) continue;
       const diff = Math.abs(normalizeAngle(Math.atan2(dy, dx) - p.lookAngle));
-      if (diff <= 1.15) {
+      if (diff <= 1.25) {
         hitSomething = true;
         const finalDamage = hasObsidianBlade && e.kind === 'stalker' ? 64 : baseDamage;
         const killed = entitiesRef.current.damageEntity(e.id, finalDamage, p.x, p.y);
@@ -525,6 +557,11 @@ export default function App() {
     const p = snap.player;
     const action = findNearbyAction(p);
     if (!action) return;
+
+    if (action.type === 'attack') {
+      handleAttack();
+      return;
+    }
 
     if (action.type === 'talk' && action.entityId) {
       const npc = entitiesRef.current.entities.find((e) => e.id === action.entityId);
@@ -935,9 +972,8 @@ export default function App() {
         lv.force = false;
       }
 
-      // Actualizar objetivo del Hilo de Enlace con agilidad (~6 veces por segundo)
       actionAccum += dt;
-      if (actionAccum >= 0.16) {
+      if (actionAccum >= 0.14) {
         actionAccum = 0;
         const found = findNearbyAction(p);
         const prev = nearbyActionRef.current;
@@ -945,6 +981,7 @@ export default function App() {
           prev?.type !== found?.type ||
           prev?.tx !== found?.tx ||
           prev?.ty !== found?.ty ||
+          prev?.entityId !== found?.entityId ||
           prev?.label !== found?.label;
         nearbyActionRef.current = found;
         if (changed) {
@@ -974,7 +1011,6 @@ export default function App() {
       if (hudAccum >= 0.4) {
         hudAccum = 0;
         world.tickActiveWorld(snap.totalMinutes);
-        setHostileNear(entMgr.findClosestHostile(p.x, p.y, 2.8) !== null);
         setHudTick((t) => t + 1);
       }
 
@@ -1190,7 +1226,6 @@ export default function App() {
         standingGround={standingGround}
         currentWeight={calcWeight(p.inventory)}
         nearbyAction={nearbyAction}
-        hostileNear={hostileNear}
         isChased={isChased}
         canBarricadeDoor={canBarricadeDoor}
         nearCampfire={nearCampfire}
@@ -1206,7 +1241,6 @@ export default function App() {
           joyRef.current = { dx, dy };
         }}
         onTriggerAction={handleTriggerAction}
-        onAttack={handleAttack}
         onBarricadeDoor={handleBarricadeDoor}
         onToggleSneak={() => {
           p.sneaking = !p.sneaking;
