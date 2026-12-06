@@ -96,12 +96,17 @@
 
 @keyframes slow-orbit-spin {
   from {
-    transform: rotate(0deg);
+    stroke-dashoffset: 0;
   }
   to {
-    transform: rotate(360deg);
+    stroke-dashoffset: -90;
   }
 }
+
+.orbital-ring-spin {
+  animation: slow-orbit-spin 8s linear infinite;
+}
+
 
 .orbital-ring-spin {
   transform-box: view-box;
