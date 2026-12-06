@@ -2,6 +2,11 @@ import type { Entity, PlayerState } from './types';
 import type { WorldManager } from './world';
 import { normalizeAngle } from './vision';
 import { worldToChunk } from './world';
+import { getRegionAtChunk, type MacroState } from './macro';
+
+function isFriendly(kind: Entity['kind']): boolean {
+  return kind === 'villager' || kind === 'merchant';
+}
 
 function hasEntityLOS(
   world: WorldManager,
@@ -56,6 +61,7 @@ export class EntityManager {
         id: 'villager_maren',
         name: 'Maren, el carbonero',
         kind: 'villager',
+        role: 'carbonero',
         x: 7.5,
         y: 13.6,
         homeX: 7.5,
@@ -73,7 +79,7 @@ export class EntityManager {
         hitFlash: 0,
         revealedUntilSec: 0,
         dialogue:
-          'Si talas árboles o picas piedra sin un Edicto de Silencio, el ruido atraerá a todo lo que ronda el bosque. En el arcón dejé ceniza y una esquirla: un Brasero del Eclipse espanta a los salteadores, aunque a las criaturas de la grieta les fascina.'
+          'Abre el Códice arriba a la izquierda: al sur del camino resiste Valceniza, y más al sureste está el Burgo de Oromuerto. Sella un rumbo para seguir la brújula y lleva monedas o víveres para trocar.'
       },
       {
         id: 'stalker_rift_0',
@@ -120,17 +126,104 @@ export class EntityManager {
     ];
   }
 
-  ensureRegionalSpawns(world: WorldManager, px: number, py: number) {
+  ensureRegionalSpawns(world: WorldManager, px: number, py: number, macroState: MacroState) {
     const center = worldToChunk(px, py);
+
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         const cx = center.cx + dx;
         const cy = center.cy + dy;
         const key = `${cx},${cy}`;
+
+        // 1. Verificar si este chunk corresponde a una región Macro
+        const region = getRegionAtChunk(cx, cy, macroState);
+        if (region) {
+          if (region.npcName && region.npcLocalX !== undefined && region.npcLocalY !== undefined) {
+            const npcId = `npc_${region.id}`;
+            if (!this.entities.some((e) => e.id === npcId)) {
+              const nx = cx * 16 + region.npcLocalX;
+              const ny = cy * 16 + region.npcLocalY;
+              this.entities.push({
+                id: npcId,
+                name: region.npcName,
+                kind: 'merchant',
+                role: region.npcRole,
+                regionId: region.id,
+                x: nx,
+                y: ny,
+                homeX: nx,
+                homeY: ny,
+                lookAngle: Math.PI / 2,
+                walkPhase: 0,
+                hp: 80,
+                maxHp: 80,
+                speed: 1.15,
+                aiState: 'patrol',
+                targetX: nx,
+                targetY: ny,
+                alertTimer: 3,
+                attackCooldown: 0,
+                hitFlash: 0,
+                revealedUntilSec: 0
+              });
+            }
+          }
+
+          // Amenazas dinámicas ligadas al estado Macro de la región
+          if (!this.spawnedChunks.has(key)) {
+            this.spawnedChunks.add(key);
+
+            const spawnThreat = (
+              kind: 'bandit' | 'stalker',
+              lx: number,
+              ly: number,
+              suffix: string
+            ) => {
+              const wx = cx * 16 + lx + 0.5;
+              const wy = cy * 16 + ly + 0.5;
+              if (world.isSolid(wx, wy)) return;
+              this.entities.push({
+                id: `${kind}_${region.id}_${suffix}`,
+                name: kind === 'stalker' ? 'Acechador del Eclipse' : 'Salteador errante',
+                kind,
+                x: wx,
+                y: wy,
+                homeX: wx,
+                homeY: wy,
+                lookAngle: Math.PI,
+                walkPhase: 0,
+                hp: kind === 'stalker' ? 46 : 58,
+                maxHp: kind === 'stalker' ? 46 : 58,
+                speed: kind === 'stalker' ? 2.35 : 2.15,
+                aiState: 'patrol',
+                targetX: wx,
+                targetY: wy,
+                alertTimer: 2,
+                attackCooldown: 0,
+                hitFlash: 0,
+                revealedUntilSec: 0
+              });
+            };
+
+            if (region.kind === 'ruin') {
+              spawnThreat('stalker', 7, 9, 'a');
+              spawnThreat('stalker', 10, 8, 'b');
+            } else if (region.condition === 'asedio') {
+              spawnThreat('bandit', 2, 13, 's1');
+              spawnThreat('bandit', 13, 13, 's2');
+            } else if (region.condition === 'brote_arcano') {
+              spawnThreat('stalker', 2, 13, 'e1');
+              spawnThreat('stalker', 13, 2, 'e2');
+            }
+          }
+          continue;
+        }
+
+        // 2. Spawns silvestres en chunks normales
         if (this.spawnedChunks.has(key)) continue;
         this.spawnedChunks.add(key);
 
-        if (this.entities.length >= 12) continue;
+        if (this.entities.length >= 16) continue;
 
         const r = hashChunk(cx, cy);
         if (r < 0.35) continue;
@@ -164,15 +257,18 @@ export class EntityManager {
       }
     }
 
+    // Limpiar hostiles lejanos pero preservar NPCs con nombre cercanos o en el mismo sector
     this.entities = this.entities.filter((e) => {
       if (e.id === 'villager_maren') return true;
-      return Math.hypot(e.x - px, e.y - py) < 34;
+      const dist = Math.hypot(e.x - px, e.y - py);
+      if (e.kind === 'merchant') return dist < 44;
+      return dist < 34;
     });
   }
 
   notifyNoise(nx: number, ny: number, noiseRadius: number) {
     for (const e of this.entities) {
-      if (e.kind === 'villager' || e.aiState === 'flee') continue;
+      if (isFriendly(e.kind) || e.aiState === 'flee') continue;
       const d = Math.hypot(e.x - nx, e.y - ny);
       const hearingBonus = e.kind === 'stalker' ? 3.8 : 2.5;
       if (d <= noiseRadius + hearingBonus && e.aiState !== 'chase') {
@@ -191,7 +287,7 @@ export class EntityManager {
     e.hp -= amount;
     e.hitFlash = 0.25;
 
-    if (e.kind !== 'villager') {
+    if (!isFriendly(e.kind)) {
       e.aiState = 'chase';
       e.targetX = attackerX;
       e.targetY = attackerY;
@@ -209,7 +305,7 @@ export class EntityManager {
     let best: Entity | null = null;
     let bestDist = maxRange;
     for (const e of this.entities) {
-      if (e.kind === 'villager') continue;
+      if (isFriendly(e.kind)) continue;
       const d = Math.hypot(e.x - px, e.y - py);
       if (d < bestDist) {
         bestDist = d;
@@ -224,6 +320,7 @@ export class EntityManager {
     timeSec: number,
     world: WorldManager,
     player: PlayerState,
+    macroState: MacroState,
     callbacks: {
       onPlayerHit: (damage: number, sourceName: string) => void;
       onWatcherTriggered: (tx: number, ty: number, entity: Entity) => void;
@@ -231,7 +328,7 @@ export class EntityManager {
       onEntityKilledByHazard: (entity: Entity) => void;
     }
   ) {
-    this.ensureRegionalSpawns(world, player.x, player.y);
+    this.ensureRegionalSpawns(world, player.x, player.y, macroState);
     const features = world.getActiveFeatures();
 
     const canWalk = (nx: number, ny: number) => {
@@ -257,8 +354,7 @@ export class EntityManager {
 
       let hazardSlow = 1;
 
-      // 1. Interacción de hostiles con Fuego Dual, Estacas y Edictos en el suelo
-      if (e.kind !== 'villager') {
+      if (!isFriendly(e.kind)) {
         let repelledByBrazier = false;
 
         for (const f of features) {
@@ -266,7 +362,6 @@ export class EntityManager {
           const fy = f.ty + 0.5;
           const d = Math.hypot(fx - e.x, fy - e.y);
 
-          // Edicto de Vigía: revela al enemigo a través de paredes
           if (f.edict === 'watcher' && d <= 0.95) {
             const tile = world.getTileIfLoaded(f.tx, f.ty);
             if (tile) {
@@ -278,21 +373,18 @@ export class EntityManager {
             callbacks.onWatcherTriggered(f.tx, f.ty, e);
           }
 
-          // Edicto de Rechazo: quema y frena a los Acechadores del Eclipse
           if (f.edict === 'repel' && e.kind === 'stalker' && d <= 1.25) {
             hazardSlow = Math.min(hazardSlow, 0.34);
             e.hp -= 8.5 * dt;
             e.hitFlash = 0.14;
           }
 
-          // Estacas defensivas: frenan y dañan a cualquier hostil
           if (f.obj === 'stakes' && d <= 0.78) {
             hazardSlow = Math.min(hazardSlow, 0.44);
             e.hp -= 6.5 * dt;
             e.hitFlash = 0.12;
           }
 
-          // Brasero del Eclipse: espanta a bandidos humanos; atrae a acechadores
           if (f.obj === 'brazier') {
             if (e.kind === 'bandit' && d <= 5.2) {
               repelledByBrazier = true;
@@ -309,7 +401,6 @@ export class EntityManager {
             }
           }
 
-          // Hoguera de leña: atrae a salteadores humanos desde lejos
           if (f.obj === 'campfire' && e.kind === 'bandit' && d <= 11 && e.aiState === 'patrol') {
             e.aiState = 'investigate';
             e.targetX = fx;
@@ -324,7 +415,6 @@ export class EntityManager {
           continue;
         }
 
-        // 2. Percepción visual del jugador (si no está huyendo del brasero)
         if (!repelledByBrazier && player.health > 0) {
           let visionRange = player.sneaking ? 2.8 : 5.4;
           if (player.lanternOn) visionRange += 2.3;
@@ -353,21 +443,21 @@ export class EntityManager {
         }
       }
 
-      // 3. Máquina de estados
       let moveSpeed = e.speed;
 
-      if (e.kind === 'villager') {
-        if (distToPlayer < 2.1) {
+      if (isFriendly(e.kind)) {
+        if (distToPlayer < 2.4) {
           e.lookAngle = Math.atan2(dyP, dxP);
           continue;
         }
         e.alertTimer -= dt;
         if (e.alertTimer <= 0) {
-          e.alertTimer = 3.5 + Math.random() * 4;
-          e.targetX = e.homeX + (Math.random() - 0.5) * 3.4;
-          e.targetY = e.homeY + (Math.random() - 0.5) * 3.4;
+          e.alertTimer = 4 + Math.random() * 4;
+          const wanderRadius = e.kind === 'merchant' ? 2.2 : 3.4;
+          e.targetX = e.homeX + (Math.random() - 0.5) * wanderRadius;
+          e.targetY = e.homeY + (Math.random() - 0.5) * wanderRadius;
         }
-        moveSpeed = e.speed * 0.75;
+        moveSpeed = e.speed * 0.7;
       } else if (e.aiState === 'flee') {
         e.alertTimer -= dt;
         if (e.alertTimer <= 0) e.aiState = 'patrol';
@@ -400,7 +490,6 @@ export class EntityManager {
         }
       }
 
-      // 4. Desplazamiento y golpes a puertas atrancadas
       const tx = e.targetX - e.x;
       const ty = e.targetY - e.y;
       const distT = Math.hypot(tx, ty);
@@ -427,7 +516,6 @@ export class EntityManager {
         if (moved) {
           e.walkPhase += step * 5.5;
         } else if (e.aiState === 'chase' && e.attackCooldown <= 0) {
-          // Si una puerta atrancada bloquea al perseguidor, la golpea
           const frontTx = Math.floor(e.x + vx * 0.7);
           const frontTy = Math.floor(e.y + vy * 0.7);
           const frontTile = world.getTileIfLoaded(frontTx, frontTy);
