@@ -1,7 +1,9 @@
 import type { Chunk, Item, Tile, TileEdictType, TileObjectType } from './types';
+import { getRegionAtChunk, type MacroRegion } from './macro';
 
 export const CHUNK_SIZE = 16;
 const STORAGE_PREFIX = 'emsh_v04_chunk_';
+const LANDMARK_VERSION = 1;
 
 export interface ActiveFeature {
   tx: number;
@@ -57,7 +59,6 @@ function fbm(x: number, y: number, seed: number): number {
   );
 }
 
-// Curva suave continua del sendero (siempre conectada por lados, nunca solo en diagonal)
 function getRoadCenterX(wy: number): number {
   return 7 + Math.round(Math.sin((wy - 9) * 0.095) * 2.4);
 }
@@ -77,8 +78,209 @@ function starterChestItems(): Item[] {
     { id: 'knife', name: 'Cuchillo oxidado', weight: 0.6, kind: 'tool', qty: 1 },
     { id: 'ash', name: 'Ceniza fina', weight: 0.15, kind: 'material', qty: 3 },
     { id: 'eclipse_shard', name: 'Esquirla del Eclipse', weight: 0.3, kind: 'material', qty: 1 },
-    { id: 'coins', name: 'Monedas imperiales', weight: 0.1, kind: 'misc', qty: 7 }
+    { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 12 }
   ];
+}
+
+// Estampa físicamente un asentamiento o ruina imperial sobre un chunk
+function stampRegionLandmark(tiles: Tile[], region: MacroRegion) {
+  const at = (lx: number, ly: number) => tiles[ly * CHUNK_SIZE + lx];
+
+  const clearRect = (x0: number, y0: number, x1: number, y1: number, ground: Tile['ground']) => {
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const t = at(x, y);
+        t.ground = ground;
+        t.obj = 'none';
+        t.hp = undefined;
+        t.roomId = undefined;
+        t.barricade = undefined;
+        t.hasBerries = undefined;
+        t.hasMushrooms = undefined;
+      }
+    }
+  };
+
+  const buildHouse = (
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    doorX: number,
+    doorY: number,
+    wallType: 'wall' | 'wood_wall',
+    roomId: number
+  ) => {
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const t = at(x, y);
+        t.ground = 'wood_floor';
+        t.roomId = roomId;
+        const isBorder = x === x0 || x === x1 || y === y0 || y === y1;
+        t.obj = isBorder ? wallType : 'none';
+        if (isBorder) t.hp = 6;
+      }
+    }
+    at(doorX, doorY).obj = 'door_closed';
+    at(doorX, doorY).hp = 4;
+  };
+
+  if (region.kind === 'village') {
+    clearRect(1, 1, 14, 14, 'grass');
+    clearRect(6, 0, 9, 15, 'dirt');
+    clearRect(5, 6, 10, 11, 'dirt');
+
+    buildHouse(2, 4, 5, 8, 5, 6, 'wall', 10);
+    buildHouse(10, 4, 13, 8, 10, 6, 'wood_wall', 11);
+
+    // Hoguera permanente de la plaza y arcón comunal
+    at(7, 8).obj = 'campfire';
+    at(7, 8).burnUntilMin = undefined;
+
+    at(3, 5).obj = 'chest';
+    at(3, 5).items = [
+      { id: 'bread', name: 'Pan de centeno', weight: 0.4, kind: 'food', hungerRestore: 28, qty: 2 },
+      { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 6 }
+    ];
+
+    at(4, 11).obj = 'bush';
+    at(4, 11).hasBerries = true;
+    at(11, 11).obj = 'bush';
+    at(11, 11).hasBerries = true;
+    at(2, 12).obj = 'tree';
+    at(2, 12).hp = 3;
+    at(13, 12).obj = 'tree';
+    at(13, 12).hp = 3;
+  } else if (region.kind === 'outpost') {
+    clearRect(1, 1, 14, 14, 'dirt');
+    clearRect(4, 4, 11, 11, 'stone_floor');
+
+    for (let y = 4; y <= 11; y++) {
+      for (let x = 4; x <= 11; x++) {
+        const isBorder = x === 4 || x === 11 || y === 4 || y === 11;
+        at(x, y).roomId = 20;
+        if (isBorder) {
+          at(x, y).obj = 'wall';
+          at(x, y).hp = 8;
+        }
+      }
+    }
+    at(7, 11).obj = 'door_closed';
+    at(11, 7).obj = 'door_closed';
+
+    at(8, 6).obj = 'campfire';
+    at(8, 6).burnUntilMin = undefined;
+
+    at(5, 5).obj = 'chest';
+    at(5, 5).items = [
+      { id: 'iron_ore', name: 'Mena de hierro', weight: 1.0, kind: 'material', qty: 2 },
+      { id: 'flint', name: 'Pedernal', weight: 0.4, kind: 'material', qty: 2 },
+      { id: 'bandage_linen', name: 'Vendaje de lino', weight: 0.2, kind: 'herb', healthRestore: 32, qty: 1 }
+    ];
+
+    // Estacas defensivas exteriores
+    const stakeCoords: [number, number][] = [
+      [3, 12],
+      [5, 12],
+      [10, 12],
+      [12, 12],
+      [3, 3],
+      [12, 3]
+    ];
+    for (const [sx, sy] of stakeCoords) {
+      at(sx, sy).obj = 'stakes';
+    }
+  } else if (region.kind === 'town') {
+    clearRect(1, 1, 14, 14, 'grass');
+    clearRect(4, 5, 11, 12, 'stone_floor');
+    clearRect(6, 12, 8, 15, 'dirt');
+    clearRect(0, 8, 4, 9, 'dirt');
+
+    buildHouse(4, 2, 11, 5, 7, 5, 'wall', 30);
+    buildHouse(11, 7, 14, 11, 11, 9, 'wall', 31);
+
+    at(6, 8).obj = 'campfire';
+    at(6, 8).burnUntilMin = undefined;
+    at(9, 8).obj = 'brazier';
+    at(9, 8).burnUntilMin = undefined;
+
+    at(5, 6).obj = 'chest';
+    at(5, 6).items = [
+      { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 14 },
+      { id: 'tonic', name: 'Infusión amarga', weight: 0.5, kind: 'herb', energyRestore: 30, qty: 1 }
+    ];
+  } else if (region.kind === 'shrine') {
+    clearRect(1, 1, 14, 14, 'grass');
+    // Estanque sagrado al oeste y muelle
+    clearRect(2, 3, 5, 11, 'water');
+    at(5, 7).ground = 'wood_floor';
+    at(6, 7).ground = 'wood_floor';
+
+    // Santuario con Edicto de Silencio permanente
+    clearRect(8, 6, 10, 8, 'stone_floor');
+    at(9, 7).edict = 'silence';
+    at(9, 7).edictUntilMin = undefined;
+
+    buildHouse(10, 3, 13, 6, 10, 5, 'wood_wall', 40);
+    at(12, 4).obj = 'chest';
+    at(12, 4).items = [
+      { id: 'calm_herb', name: 'Salvia cenicienta', weight: 0.2, kind: 'herb', magicRestore: 35, qty: 2 },
+      { id: 'ash', name: 'Ceniza fina', weight: 0.15, kind: 'material', qty: 3 }
+    ];
+
+    at(7, 4).obj = 'stump';
+    at(7, 4).hasMushrooms = true;
+    at(8, 11).obj = 'stump';
+    at(8, 11).hasMushrooms = true;
+    at(12, 10).obj = 'bush';
+    at(12, 10).hasBerries = true;
+    at(7, 12).obj = 'tree';
+    at(7, 12).hp = 3;
+    at(13, 9).obj = 'tree';
+    at(13, 9).hp = 3;
+  } else if (region.kind === 'ruin') {
+    clearRect(2, 2, 13, 13, 'dirt');
+    clearRect(5, 5, 10, 10, 'stone_floor');
+
+    // Muros imperiales colapsados
+    const ruinWalls: [number, number][] = [
+      [4, 4],
+      [5, 4],
+      [6, 4],
+      [9, 4],
+      [10, 4],
+      [11, 4],
+      [4, 5],
+      [4, 6],
+      [11, 5],
+      [11, 9],
+      [4, 10],
+      [5, 11],
+      [6, 11],
+      [10, 11],
+      [11, 11]
+    ];
+    for (const [wx, wy] of ruinWalls) {
+      at(wx, wy).obj = 'wall';
+      at(wx, wy).hp = 6;
+    }
+
+    // Grieta central y minerales raros
+    at(8, 8).obj = 'rift';
+    at(6, 6).obj = 'rock';
+    at(6, 6).hp = 3;
+    at(10, 6).obj = 'rock';
+    at(10, 6).hp = 3;
+    at(6, 10).obj = 'rock';
+    at(6, 10).hp = 3;
+
+    at(8, 5).obj = 'chest';
+    at(8, 5).items = [
+      { id: 'eclipse_shard', name: 'Esquirla del Eclipse', weight: 0.3, kind: 'material', qty: 2 },
+      { id: 'obsidian_shard', name: 'Obsidiana', weight: 0.6, kind: 'material', qty: 2 },
+      { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 18 }
+    ];
+  }
 }
 
 function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
@@ -141,7 +343,8 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
     }
   }
 
-  // Chunk inicial (0,0)
+  let landmarkVersion: number | undefined;
+
   if (cx === 0 && cy === 0) {
     for (let ly = 2; ly <= 14; ly++) {
       for (let lx = 2; lx <= 14; lx++) {
@@ -161,7 +364,6 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
       }
     }
 
-    // Cabaña inicial (x: 4..10, y: 4..9)
     for (let ly = 4; ly <= 9; ly++) {
       for (let lx = 4; lx <= 10; lx++) {
         const idx = ly * CHUNK_SIZE + lx;
@@ -201,9 +403,16 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
 
     tiles[11 * CHUNK_SIZE + 13].ground = 'stone_floor';
     tiles[11 * CHUNK_SIZE + 13].obj = 'rift';
+    landmarkVersion = LANDMARK_VERSION;
+  } else {
+    const region = getRegionAtChunk(cx, cy);
+    if (region) {
+      stampRegionLandmark(tiles, region);
+      landmarkVersion = LANDMARK_VERSION;
+    }
   }
 
-  return { cx, cy, lastVisitedMin: currentMinutes, tiles };
+  return { cx, cy, lastVisitedMin: currentMinutes, landmarkVersion, tiles };
 }
 
 function isBridgeTile(t: Tile | null): boolean {
@@ -249,7 +458,6 @@ export class WorldManager {
     }
   }
 
-  // Repara automáticamente puentes cortados en diagonal (incluso en chunks ya guardados)
   private repairActiveBridges() {
     for (const chunk of this.active.values()) {
       for (let ly = 0; ly < CHUNK_SIZE; ly++) {
@@ -259,7 +467,6 @@ export class WorldManager {
           const t = chunk.tiles[ly * CHUNK_SIZE + lx];
           if (!isBridgeTile(t)) continue;
 
-          // Comprobar puente diagonal abajo-derecha (tx+1, ty+1)
           const dr = this.getTileIfLoaded(tx + 1, ty + 1);
           if (isBridgeTile(dr)) {
             const right = this.getTileIfLoaded(tx + 1, ty);
@@ -271,7 +478,6 @@ export class WorldManager {
             }
           }
 
-          // Comprobar puente diagonal abajo-izquierda (tx-1, ty+1)
           const dl = this.getTileIfLoaded(tx - 1, ty + 1);
           if (isBridgeTile(dl)) {
             const left = this.getTileIfLoaded(tx - 1, ty);
@@ -499,7 +705,17 @@ export class WorldManager {
     try {
       const raw = localStorage.getItem(STORAGE_PREFIX + key);
       if (raw) {
-        return JSON.parse(raw) as Chunk;
+        const parsed = JSON.parse(raw) as Chunk;
+        // Si este chunk ahora aloja un asentamiento Macro de la v0.5, estamparlo sin borrar el resto del mundo
+        if ((cx !== 0 || cy !== 0) && parsed.landmarkVersion !== LANDMARK_VERSION) {
+          const region = getRegionAtChunk(cx, cy);
+          if (region) {
+            stampRegionLandmark(parsed.tiles, region);
+            parsed.landmarkVersion = LANDMARK_VERSION;
+            this.dirty.add(key);
+          }
+        }
+        return parsed;
       }
     } catch {
       // noop
