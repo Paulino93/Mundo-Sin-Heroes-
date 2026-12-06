@@ -99,6 +99,15 @@ export function StealthSigil({ size = 15, color = 'currentColor' }: IconProps) {
   );
 }
 
+export function EyeSigil({ size = 17, color = '#b8e0ff' }: IconProps) {
+  return (
+    <svg {...baseProps(size, color)}>
+      <path d="M2.5 12s3.8-5.5 9.5-5.5S21.5 12 21.5 12s-3.8 5.5-9.5 5.5S2.5 12 2.5 12Z" />
+      <circle cx="12" cy="12" r="2.6" />
+    </svg>
+  );
+}
+
 export function LanternSigil({ size = 15, color = 'currentColor' }: IconProps) {
   return (
     <svg {...baseProps(size, color)}>
@@ -124,6 +133,51 @@ export function BagSigil({ size = 15, color = 'currentColor' }: IconProps) {
       <path d="M8.5 7V5.5A2.5 2.5 0 0 1 11 3h2a2.5 2.5 0 0 1 2.5 2.5V7" />
       <rect x="4.5" y="7" width="15" height="13" rx="2.5" />
       <path d="M4.5 12h15M12 10.5v3" />
+    </svg>
+  );
+}
+
+export function CraftSigil({ size = 15, color = 'currentColor' }: IconProps) {
+  return (
+    <svg {...baseProps(size, color)}>
+      <path d="M12 3.5 5.5 19.5M12 3.5l6.5 16M7 14h10" />
+      <circle cx="12" cy="4.5" r="1.5" />
+    </svg>
+  );
+}
+
+export function AxeSigil({ size = 16, color = '#f6e7c1' }: IconProps) {
+  return (
+    <svg {...baseProps(size, color)}>
+      <path d="M6 19 16 9" />
+      <path d="M12 6c2.5-1.5 5.5-1 7 1.5l-4.5 4.5C12.5 10.5 11 8.5 12 6Z" />
+    </svg>
+  );
+}
+
+export function BarricadeSigil({ size = 15, color = 'currentColor' }: IconProps) {
+  return (
+    <svg {...baseProps(size, color)}>
+      <path d="M4 7.5h16M4 12h16M4 16.5h16" />
+      <path d="M8 5v14M16 5v14" />
+    </svg>
+  );
+}
+
+export function MushroomSigil({ size = 16, color = '#dfd0ff' }: IconProps) {
+  return (
+    <svg {...baseProps(size, color)}>
+      <path d="M5 13a7 7 0 0 1 14 0H5Z" />
+      <path d="M10 13v5.5a2 2 0 0 0 4 0V13" />
+    </svg>
+  );
+}
+
+export function PickupSigil({ size = 16, color = '#f6e7c1' }: IconProps) {
+  return (
+    <svg {...baseProps(size, color)}>
+      <path d="M12 4v10M8.5 10.5 12 14l3.5-3.5" />
+      <path d="M5 18.5h14" />
     </svg>
   );
 }
@@ -202,34 +256,40 @@ export function WaxSealMoodle({
   size = 46,
   children
 }: {
-  severity: 'warn' | 'danger' | 'arcane' | 'seal';
+  severity: 'warn' | 'danger' | 'arcane' | 'lunar' | 'seal';
   size?: number;
   children: React.ReactNode;
 }) {
   const fillOuter =
     severity === 'arcane'
       ? '#160d24'
-      : severity === 'danger'
-        ? '#450a19'
-        : severity === 'warn'
-          ? '#63192c'
-          : '#571326';
+      : severity === 'lunar'
+        ? '#122234'
+        : severity === 'danger'
+          ? '#450a19'
+          : severity === 'warn'
+            ? '#63192c'
+            : '#571326';
 
   const fillInner =
     severity === 'arcane'
       ? '#0c0714'
-      : severity === 'danger'
-        ? '#2d0610'
-        : severity === 'warn'
-          ? '#47101f'
-          : '#3f0c1b';
+      : severity === 'lunar'
+        ? '#0a1420'
+        : severity === 'danger'
+          ? '#2d0610'
+          : severity === 'warn'
+            ? '#47101f'
+            : '#3f0c1b';
 
   const rimStroke =
     severity === 'arcane'
       ? 'rgba(192, 108, 255, 0.72)'
-      : severity === 'danger'
-        ? 'rgba(224, 96, 122, 0.72)'
-        : 'rgba(203, 184, 136, 0.48)';
+      : severity === 'lunar'
+        ? 'rgba(132, 189, 223, 0.72)'
+        : severity === 'danger'
+          ? 'rgba(224, 96, 122, 0.72)'
+          : 'rgba(203, 184, 136, 0.48)';
 
   return (
     <div
@@ -267,7 +327,7 @@ export function WaxSealMoodle({
           fill={fillInner}
           stroke={rimStroke}
           strokeWidth="1.1"
-          strokeDasharray={severity === 'arcane' ? '3 2' : undefined}
+          strokeDasharray={severity === 'arcane' || severity === 'lunar' ? '3 2' : undefined}
         />
         {(severity === 'danger' || severity === 'arcane') && (
           <g
