@@ -1363,3 +1363,56 @@ export function HudOverlay(props: HudProps) {
           </div>
         </div>
       )}
+
+      {/* ==================== PANTALLA DE CAÍDA ==================== */}
+      {player.health <= 0 && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'rgba(5, 3, 8, 0.88)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+            pointerEvents: 'auto'
+          }}
+        >
+          <div
+            className="eclipse-parchment"
+            style={{ width: '100%', maxWidth: 360, padding: '22px 20px', textAlign: 'center' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 10 }}>
+              <WaxSealMoodle severity="danger" size={56}>
+                <HealthSigil size={22} />
+              </WaxSealMoodle>
+            </div>
+            <div className="eclipse-font-display gold-ink" style={{ fontSize: 17, fontWeight: 700 }}>
+              Caíste en la penumbra
+            </div>
+            <p style={{ fontSize: 15, color: '#b8b0c2', margin: '8px 0 18px', lineHeight: 1.4 }}>
+              El mundo continúa girando sin héroes que reclamen tu nombre.
+            </p>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+              <button
+                className="talisman-btn is-lunar"
+                style={{ height: 40, padding: '0 16px' }}
+                onClick={onRespawn}
+              >
+                Despertar en cabaña
+              </button>
+              <button
+                className="talisman-btn is-crimson"
+                style={{ height: 40, padding: '0 16px' }}
+                onClick={onResetWorld}
+              >
+                Nueva crónica
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
