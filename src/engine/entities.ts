@@ -22,7 +22,12 @@ function hasEntityLOS(
     const ty = Math.floor(y0 + dy * t);
     const tile = world.getTileIfLoaded(tx, ty);
     if (!tile) return false;
-    if (tile.obj === 'wall' || tile.obj === 'door_closed' || tile.obj === 'tree') {
+    if (
+      tile.obj === 'wall' ||
+      tile.obj === 'wood_wall' ||
+      tile.obj === 'door_closed' ||
+      tile.obj === 'tree'
+    ) {
       return false;
     }
   }
@@ -66,8 +71,9 @@ export class EntityManager {
         alertTimer: 3,
         attackCooldown: 0,
         hitFlash: 0,
+        revealedUntilSec: 0,
         dialogue:
-          'Nadie manda ya en estos caminos desde que cayó el Sello del Imperio. Apaga tu farol si te mueves en sigilo de noche: la luz cálida aleja las sombras, pero delata tus pasos a los bandidos y acechadores.'
+          'Si talas árboles o picas piedra sin un Edicto de Silencio, el ruido atraerá a todo lo que ronda el bosque. En el arcón dejé ceniza y una esquirla: un Brasero del Eclipse espanta a los salteadores, aunque a las criaturas de la grieta les fascina.'
       },
       {
         id: 'stalker_rift_0',
@@ -87,7 +93,8 @@ export class EntityManager {
         targetY: 13.2,
         alertTimer: 2,
         attackCooldown: 0,
-        hitFlash: 0
+        hitFlash: 0,
+        revealedUntilSec: 0
       },
       {
         id: 'bandit_west_0',
@@ -107,7 +114,8 @@ export class EntityManager {
         targetY: 11.4,
         alertTimer: 2.5,
         attackCooldown: 0,
-        hitFlash: 0
+        hitFlash: 0,
+        revealedUntilSec: 0
       }
     ];
   }
@@ -150,7 +158,8 @@ export class EntityManager {
           targetY: sy + 0.5,
           alertTimer: 2,
           attackCooldown: 0,
-          hitFlash: 0
+          hitFlash: 0,
+          revealedUntilSec: 0
         });
       }
     }
@@ -163,14 +172,14 @@ export class EntityManager {
 
   notifyNoise(nx: number, ny: number, noiseRadius: number) {
     for (const e of this.entities) {
-      if (e.kind === 'villager') continue;
+      if (e.kind === 'villager' || e.aiState === 'flee') continue;
       const d = Math.hypot(e.x - nx, e.y - ny);
-      const hearingBonus = e.kind === 'stalker' ? 3.8 : 2.4;
+      const hearingBonus = e.kind === 'stalker' ? 3.8 : 2.5;
       if (d <= noiseRadius + hearingBonus && e.aiState !== 'chase') {
         e.aiState = 'investigate';
         e.targetX = nx;
         e.targetY = ny;
-        e.alertTimer = 5.5;
+        e.alertTimer = 6.5;
       }
     }
   }
@@ -212,11 +221,18 @@ export class EntityManager {
 
   update(
     dt: number,
+    timeSec: number,
     world: WorldManager,
     player: PlayerState,
-    onPlayerHit: (damage: number, sourceName: string) => void
+    callbacks: {
+      onPlayerHit: (damage: number, sourceName: string) => void;
+      onWatcherTriggered: (tx: number, ty: number, entity: Entity) => void;
+      onBarricadeHit: (tx: number, ty: number, remaining: number) => void;
+      onEntityKilledByHazard: (entity: Entity) => void;
+    }
   ) {
     this.ensureRegionalSpawns(world, player.x, player.y);
+    const features = world.getActiveFeatures();
 
     const canWalk = (nx: number, ny: number) => {
       const r = 0.22;
@@ -228,7 +244,8 @@ export class EntityManager {
       );
     };
 
-    for (const e of this.entities) {
+    for (let i = this.entities.length - 1; i >= 0; i--) {
+      const e = this.entities[i];
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
 
@@ -236,37 +253,107 @@ export class EntityManager {
       const dyP = player.y - e.y;
       const distToPlayer = Math.hypot(dxP, dyP);
 
-      if (distToPlayer > 22) continue;
+      if (distToPlayer > 24) continue;
 
-      // 1. Percepción visual influida por Sigilo y Farol encendido
-      if (e.kind !== 'villager' && player.health > 0) {
-        let visionRange = player.sneaking ? 2.8 : 5.4;
-        if (player.lanternOn) visionRange += 2.3;
-        const coneHalf = player.sneaking && !player.lanternOn ? 0.68 : 1.02;
-        const angleToPlayer = Math.atan2(dyP, dxP);
-        const angleDiff = Math.abs(normalizeAngle(angleToPlayer - e.lookAngle));
+      let hazardSlow = 1;
 
-        const spotted =
-          distToPlayer <= 1.35 ||
-          (distToPlayer <= visionRange &&
-            angleDiff <= coneHalf &&
-            hasEntityLOS(world, e.x, e.y, player.x, player.y));
+      // 1. Interacción de hostiles con Fuego Dual, Estacas y Edictos en el suelo
+      if (e.kind !== 'villager') {
+        let repelledByBrazier = false;
 
-        if (spotted) {
-          e.aiState = 'chase';
-          e.targetX = player.x;
-          e.targetY = player.y;
-          e.alertTimer = 5.5;
-        } else if (e.aiState === 'chase') {
-          e.alertTimer -= dt;
-          if (e.alertTimer <= 0) {
+        for (const f of features) {
+          const fx = f.tx + 0.5;
+          const fy = f.ty + 0.5;
+          const d = Math.hypot(fx - e.x, fy - e.y);
+
+          // Edicto de Vigía: revela al enemigo a través de paredes
+          if (f.edict === 'watcher' && d <= 0.95) {
+            const tile = world.getTileIfLoaded(f.tx, f.ty);
+            if (tile) {
+              tile.edict = 'none';
+              tile.edictUntilMin = undefined;
+              world.markDirty(f.tx, f.ty);
+            }
+            e.revealedUntilSec = timeSec + 18;
+            callbacks.onWatcherTriggered(f.tx, f.ty, e);
+          }
+
+          // Edicto de Rechazo: quema y frena a los Acechadores del Eclipse
+          if (f.edict === 'repel' && e.kind === 'stalker' && d <= 1.25) {
+            hazardSlow = Math.min(hazardSlow, 0.34);
+            e.hp -= 8.5 * dt;
+            e.hitFlash = 0.14;
+          }
+
+          // Estacas defensivas: frenan y dañan a cualquier hostil
+          if (f.obj === 'stakes' && d <= 0.78) {
+            hazardSlow = Math.min(hazardSlow, 0.44);
+            e.hp -= 6.5 * dt;
+            e.hitFlash = 0.12;
+          }
+
+          // Brasero del Eclipse: espanta a bandidos humanos; atrae a acechadores
+          if (f.obj === 'brazier') {
+            if (e.kind === 'bandit' && d <= 5.2) {
+              repelledByBrazier = true;
+              e.aiState = 'flee';
+              const ang = Math.atan2(e.y - fy, e.x - fx);
+              e.targetX = e.x + Math.cos(ang) * 5;
+              e.targetY = e.y + Math.sin(ang) * 5;
+              e.alertTimer = 3.5;
+            } else if (e.kind === 'stalker' && d <= 12 && e.aiState === 'patrol') {
+              e.aiState = 'investigate';
+              e.targetX = fx;
+              e.targetY = fy;
+              e.alertTimer = 6;
+            }
+          }
+
+          // Hoguera de leña: atrae a salteadores humanos desde lejos
+          if (f.obj === 'campfire' && e.kind === 'bandit' && d <= 11 && e.aiState === 'patrol') {
             e.aiState = 'investigate';
-            e.alertTimer = 3.5;
+            e.targetX = fx;
+            e.targetY = fy;
+            e.alertTimer = 6;
+          }
+        }
+
+        if (e.hp <= 0) {
+          this.entities.splice(i, 1);
+          callbacks.onEntityKilledByHazard(e);
+          continue;
+        }
+
+        // 2. Percepción visual del jugador (si no está huyendo del brasero)
+        if (!repelledByBrazier && player.health > 0) {
+          let visionRange = player.sneaking ? 2.8 : 5.4;
+          if (player.lanternOn) visionRange += 2.3;
+          const coneHalf = player.sneaking && !player.lanternOn ? 0.68 : 1.02;
+          const angleToPlayer = Math.atan2(dyP, dxP);
+          const angleDiff = Math.abs(normalizeAngle(angleToPlayer - e.lookAngle));
+
+          const spotted =
+            distToPlayer <= 1.35 ||
+            (distToPlayer <= visionRange &&
+              angleDiff <= coneHalf &&
+              hasEntityLOS(world, e.x, e.y, player.x, player.y));
+
+          if (spotted) {
+            e.aiState = 'chase';
+            e.targetX = player.x;
+            e.targetY = player.y;
+            e.alertTimer = 5.5;
+          } else if (e.aiState === 'chase') {
+            e.alertTimer -= dt;
+            if (e.alertTimer <= 0) {
+              e.aiState = 'investigate';
+              e.alertTimer = 3.5;
+            }
           }
         }
       }
 
-      // 2. Comportamiento según estado
+      // 3. Máquina de estados
       let moveSpeed = e.speed;
 
       if (e.kind === 'villager') {
@@ -281,6 +368,10 @@ export class EntityManager {
           e.targetY = e.homeY + (Math.random() - 0.5) * 3.4;
         }
         moveSpeed = e.speed * 0.75;
+      } else if (e.aiState === 'flee') {
+        e.alertTimer -= dt;
+        if (e.alertTimer <= 0) e.aiState = 'patrol';
+        moveSpeed = e.speed * 1.1;
       } else if (e.aiState === 'patrol') {
         e.alertTimer -= dt;
         if (e.alertTimer <= 0) {
@@ -303,13 +394,13 @@ export class EntityManager {
           if (e.attackCooldown <= 0) {
             e.attackCooldown = e.kind === 'stalker' ? 1.15 : 1.35;
             const dmg = e.kind === 'stalker' ? 14 : 11;
-            onPlayerHit(dmg, e.name);
+            callbacks.onPlayerHit(dmg, e.name);
           }
           continue;
         }
       }
 
-      // 3. Movimiento y fase de caminata
+      // 4. Desplazamiento y golpes a puertas atrancadas
       const tx = e.targetX - e.x;
       const ty = e.targetY - e.y;
       const distT = Math.hypot(tx, ty);
@@ -319,7 +410,7 @@ export class EntityManager {
         const vy = ty / distT;
         e.lookAngle = Math.atan2(vy, vx);
 
-        const step = moveSpeed * dt;
+        const step = moveSpeed * hazardSlow * dt;
         const nx = e.x + vx * step;
         const ny = e.y + vy * step;
 
@@ -335,7 +426,18 @@ export class EntityManager {
 
         if (moved) {
           e.walkPhase += step * 5.5;
-        } else if (e.aiState !== 'chase') {
+        } else if (e.aiState === 'chase' && e.attackCooldown <= 0) {
+          // Si una puerta atrancada bloquea al perseguidor, la golpea
+          const frontTx = Math.floor(e.x + vx * 0.7);
+          const frontTy = Math.floor(e.y + vy * 0.7);
+          const frontTile = world.getTileIfLoaded(frontTx, frontTy);
+          if (frontTile?.obj === 'door_closed' && (frontTile.barricade ?? 0) > 0) {
+            e.attackCooldown = 1.6;
+            frontTile.barricade = Math.max(0, (frontTile.barricade ?? 0) - 1);
+            world.markDirty(frontTx, frontTy);
+            callbacks.onBarricadeHit(frontTx, frontTy, frontTile.barricade);
+          }
+        } else if (!moved && e.aiState !== 'chase') {
           e.alertTimer = 0.2;
         }
       }
