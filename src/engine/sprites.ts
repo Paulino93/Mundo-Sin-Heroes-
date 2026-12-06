@@ -12,8 +12,12 @@ export interface SpriteAtlas {
   grass: Sprite[];
   dirt: Sprite[];
   woodFloor: Sprite;
+  bridgeDeck: Sprite;
   stoneFloor: Sprite;
-  water: Sprite[];
+  waterShallow: Sprite[];
+  waterDeep: Sprite[];
+  reeds: Sprite[];
+  lilyPad: Sprite[];
   wallTall: Sprite;
   wallCut: Sprite;
   woodWallTall: Sprite;
@@ -72,8 +76,8 @@ function seededRand(seed: number) {
 }
 
 function clipIsoDiamond(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
-  const hw = TILE_W / 2 + 0.8;
-  const hh = TILE_H / 2 + 0.45;
+  const hw = TILE_W / 2 + 0.85;
+  const hh = TILE_H / 2 + 0.5;
   ctx.beginPath();
   ctx.moveTo(cx, cy - hh);
   ctx.lineTo(cx + hw, cy);
@@ -82,50 +86,132 @@ function clipIsoDiamond(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
   ctx.closePath();
 }
 
+/* ==================== PASTO VARIADO (8 VARIANTES + FLORECITAS COLORADAS) ==================== */
+
+function drawRedWildflower(ctx: CanvasRenderingContext2D, x: number, y: number, scale = 1) {
+  // Tallito fino oscuro
+  ctx.strokeStyle = 'rgba(42, 74, 44, 0.85)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(x, y + 2.5 * scale);
+  ctx.lineTo(x + 0.4, y - 0.5 * scale);
+  ctx.stroke();
+
+  // Pétalos sutiles carmesí / amapola envejecida
+  ctx.fillStyle = '#8c1b2e';
+  ctx.beginPath();
+  ctx.arc(x, y, 1.8 * scale, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#c4334b';
+  ctx.beginPath();
+  ctx.arc(x - 0.6 * scale, y - 0.4 * scale, 1.2 * scale, 0, Math.PI * 2);
+  ctx.arc(x + 0.7 * scale, y - 0.2 * scale, 1.15 * scale, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Centro dorado diminuto
+  ctx.fillStyle = '#e8cb82';
+  ctx.fillRect(x - 0.4, y - 0.5, 0.9, 0.9);
+}
+
 function createGrassTile(variant: number): Sprite {
   const w = 66;
   const h = 34;
   const cx = 33;
   const cy = 17;
   const { canvas, ctx } = makeCanvas(w, h);
-  const rand = seededRand(100 + variant * 97);
+  const rand = seededRand(100 + variant * 131);
 
   ctx.save();
   clipIsoDiamond(ctx, cx, cy);
   ctx.clip();
 
-  ctx.fillStyle = variant % 2 === 0 ? '#243525' : '#223223';
+  // Tonos base ligeramente distintos según el tipo de prado/parche
+  const bases = [
+    '#223324', // 0: prado oscuro estándar
+    '#263927', // 1: musgo más vivo
+    '#1f2f23', // 2: hierba húmeda sombría
+    '#2a3624', // 3: pasto seco oliváceo
+    '#253726', // 4: prado con florecitas coloradas dispersas
+    '#233524', // 5: macizo sutil de amapolas / flores rojas
+    '#283525', // 6: claro con tierra asomando
+    '#213224'  // 7: prado con florecillas pálidas y brotes carmesí
+  ];
+  ctx.fillStyle = bases[variant % bases.length];
   ctx.fillRect(0, 0, w, h);
 
-  for (let i = 0; i < 16; i++) {
+  // Manchas orgánicas de sombra, musgo y humus (rompen la uniformidad)
+  for (let i = 0; i < 18; i++) {
     const x = 6 + rand() * 54;
     const y = 4 + rand() * 26;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(60, 88, 52, 0.28)' : 'rgba(16, 26, 18, 0.28)';
+    const rx = 2.5 + rand() * 4.8;
+    const ry = 1.2 + rand() * 2.2;
+    const r = rand();
+    if (variant === 6 && r < 0.35) {
+      ctx.fillStyle = 'rgba(66, 54, 40, 0.34)';
+    } else if (variant === 3 && r < 0.45) {
+      ctx.fillStyle = 'rgba(84, 78, 46, 0.28)';
+    } else {
+      ctx.fillStyle = r > 0.5 ? 'rgba(64, 96, 56, 0.27)' : 'rgba(14, 24, 17, 0.32)';
+    }
     ctx.beginPath();
-    ctx.ellipse(x, y, 2.2 + rand() * 3.5, 1.1 + rand() * 1.6, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y, rx, ry, (rand() - 0.5) * 0.6, 0, Math.PI * 2);
     ctx.fill();
   }
 
+  // Mechones y briznas variadas
+  const bladeCount = variant === 2 ? 20 : 14;
   ctx.lineWidth = 1;
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < bladeCount; i++) {
     const x = 10 + rand() * 46;
     const y = 7 + rand() * 20;
-    ctx.strokeStyle = rand() > 0.35 ? 'rgba(92, 126, 78, 0.55)' : 'rgba(128, 146, 94, 0.36)';
+    const len = 2.2 + rand() * 3.2;
+    ctx.strokeStyle =
+      variant === 3 && rand() > 0.5
+        ? 'rgba(138, 128, 78, 0.48)'
+        : rand() > 0.35
+          ? 'rgba(92, 130, 78, 0.55)'
+          : 'rgba(54, 86, 52, 0.52)';
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(x + (rand() - 0.5) * 3, y - 2.5 - rand() * 2.5);
+    ctx.lineTo(x + (rand() - 0.5) * 3.2, y - len);
     ctx.stroke();
   }
 
-  if (variant === 2) {
-    ctx.fillStyle = 'rgba(214, 198, 146, 0.45)';
-    ctx.fillRect(28, 15, 2, 2);
-    ctx.fillRect(39, 19, 1.8, 1.8);
+  // Hojitas caídas y ramitas en variante 3 y 6
+  if (variant === 3 || variant === 6) {
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(136, 90, 44, 0.52)' : 'rgba(98, 72, 46, 0.5)';
+      ctx.beginPath();
+      ctx.ellipse(15 + rand() * 36, 9 + rand() * 16, 1.9, 0.9, rand(), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Florecitas coloradas sutiles (variantes 4, 5 y toque mínimo en 7)
+  if (variant === 4) {
+    drawRedWildflower(ctx, 24, 15, 0.95);
+    drawRedWildflower(ctx, 38, 19, 0.85);
+    drawRedWildflower(ctx, 31, 11, 0.78);
+  } else if (variant === 5) {
+    drawRedWildflower(ctx, 28, 17, 1.0);
+    drawRedWildflower(ctx, 33, 15, 0.88);
+    drawRedWildflower(ctx, 24, 20, 0.82);
+    drawRedWildflower(ctx, 41, 14, 0.85);
+  } else if (variant === 7) {
+    // Pequeños tréboles / brotes pálidos + un par de capullos rojizos
+    ctx.fillStyle = 'rgba(222, 212, 176, 0.55)';
+    ctx.fillRect(22, 16, 1.8, 1.8);
+    ctx.fillRect(36, 12, 1.6, 1.6);
+    ctx.fillRect(42, 19, 1.7, 1.7);
+    drawRedWildflower(ctx, 30, 21, 0.82);
   }
 
   ctx.restore();
   return { canvas, ax: cx, ay: cy };
 }
+
+/* ==================== TIERRA VARIADA (6 VARIANTES: CAMINO, GRAVA Y ORILLA HÚMEDA) ==================== */
 
 function createDirtTile(variant: number): Sprite {
   const w = 66;
@@ -133,22 +219,78 @@ function createDirtTile(variant: number): Sprite {
   const cx = 33;
   const cy = 17;
   const { canvas, ctx } = makeCanvas(w, h);
-  const rand = seededRand(400 + variant * 61);
+  const rand = seededRand(400 + variant * 89);
 
   ctx.save();
   clipIsoDiamond(ctx, cx, cy);
   ctx.clip();
 
-  ctx.fillStyle = variant === 0 ? '#433529' : '#3f3227';
+  const bases = [
+    '#443629', // 0: sendero apisonado
+    '#3e3125', // 1: tierra oscura moteada
+    '#483a2c', // 2: camino con grava clara
+    '#403427', // 3: tierra con brotes dispersos
+    '#33281f', // 4: orilla fangosa húmeda (cerca del agua)
+    '#3a2f24'  // 5: suelo terroso con hojarasca y musgo
+  ];
+  ctx.fillStyle = bases[variant % bases.length];
   ctx.fillRect(0, 0, w, h);
 
-  for (let i = 0; i < 22; i++) {
+  // Parches irregulares de humedad, arena y arcilla
+  for (let i = 0; i < 14; i++) {
     const x = 8 + rand() * 50;
     const y = 5 + rand() * 24;
-    const r = 0.9 + rand() * 1.6;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(114, 94, 72, 0.4)' : 'rgba(30, 21, 15, 0.42)';
+    ctx.fillStyle =
+      rand() > 0.5 ? 'rgba(98, 80, 60, 0.28)' : 'rgba(24, 17, 12, 0.34)';
     ctx.beginPath();
-    ctx.ellipse(x, y, r * 1.3, r * 0.75, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y, 3 + rand() * 5, 1.4 + rand() * 2.3, (rand() - 0.5) * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Guijarros y piedras diminutas
+  const pebbleCount = variant === 2 ? 26 : 16;
+  for (let i = 0; i < pebbleCount; i++) {
+    const x = 9 + rand() * 48;
+    const y = 6 + rand() * 22;
+    const r = 0.8 + rand() * 1.5;
+    ctx.fillStyle =
+      variant === 2 && rand() > 0.55
+        ? 'rgba(138, 132, 122, 0.45)'
+        : rand() > 0.5
+          ? 'rgba(116, 96, 74, 0.4)'
+          : 'rgba(28, 20, 14, 0.46)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 1.35, r * 0.78, rand(), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Detalles específicos por variante
+  if (variant === 3) {
+    // Briznas sueltas sobre tierra poco transitada
+    ctx.strokeStyle = 'rgba(76, 108, 64, 0.55)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 6; i++) {
+      const gx = 16 + rand() * 34;
+      const gy = 10 + rand() * 15;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy);
+      ctx.lineTo(gx + (rand() - 0.5) * 2.5, gy - 2.6);
+      ctx.stroke();
+    }
+  } else if (variant === 4) {
+    // Brillo sutil de barro húmedo junto al agua
+    ctx.fillStyle = 'rgba(84, 110, 124, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(30, 17, 9, 4, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (variant === 5) {
+    // Hojas secas y musgo tenue
+    ctx.fillStyle = 'rgba(128, 84, 42, 0.48)';
+    ctx.fillRect(23, 14, 2.2, 1.3);
+    ctx.fillRect(39, 19, 2.0, 1.2);
+    ctx.fillStyle = 'rgba(54, 82, 48, 0.38)';
+    ctx.beginPath();
+    ctx.ellipse(34, 12, 4, 2, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -195,6 +337,69 @@ function createWoodFloorTile(): Sprite {
   return { canvas, ax: cx, ay: cy };
 }
 
+/* ==================== CUBIERTA DE PUENTE ELEVADO ==================== */
+
+function createBridgeDeckSprite(): Sprite {
+  const w = 68;
+  const h = 42;
+  const cx = 34;
+  const cy = 18;
+  const { canvas, ctx } = makeCanvas(w, h);
+  const rand = seededRand(777);
+
+  ctx.save();
+  clipIsoDiamond(ctx, cx, cy);
+  ctx.clip();
+
+  // Base oscura entre tablas
+  ctx.fillStyle = '#281b12';
+  ctx.fillRect(0, 0, w, h);
+
+  // Tablones rústicos desgastados con variación de tono
+  const plankColors = ['#664930', '#5a3f28', '#6f5035', '#523923', '#61452d'];
+  for (let i = -4; i <= 4; i++) {
+    const off = i * 7.4;
+    ctx.fillStyle = plankColors[(i + 8) % plankColors.length];
+    ctx.beginPath();
+    ctx.moveTo(cx - 36, cy + off - 18);
+    ctx.lineTo(cx + 36, cy + off + 18);
+    ctx.lineTo(cx + 36, cy + off + 24);
+    ctx.lineTo(cx - 36, cy + off - 12);
+    ctx.closePath();
+    ctx.fill();
+
+    // Brillo superior de madera desgastada
+    ctx.strokeStyle = 'rgba(178, 142, 104, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - 35, cy + off - 17);
+    ctx.lineTo(cx + 35, cy + off + 18);
+    ctx.stroke();
+
+    // Separación oscura entre tablones
+    ctx.strokeStyle = 'rgba(18, 11, 7, 0.78)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(cx - 35, cy + off - 12);
+    ctx.lineTo(cx + 35, cy + off + 23);
+    ctx.stroke();
+  }
+
+  // Clavos de hierro y manchas de musgo húmedo en los bordes
+  ctx.fillStyle = '#1b1715';
+  for (let i = 0; i < 8; i++) {
+    ctx.fillRect(14 + rand() * 40, 8 + rand() * 20, 1.7, 1.7);
+  }
+  ctx.fillStyle = 'rgba(54, 84, 52, 0.3)';
+  ctx.beginPath();
+  ctx.ellipse(22, 13, 5, 2, 0.4, 0, Math.PI * 2);
+  ctx.ellipse(46, 22, 4, 1.8, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+  return { canvas, ax: cx, ay: cy };
+}
+
 function createStoneFloorTile(): Sprite {
   const w = 66;
   const h = 34;
@@ -228,7 +433,9 @@ function createStoneFloorTile(): Sprite {
   return { canvas, ax: cx, ay: cy };
 }
 
-function createWaterTile(variant: number): Sprite {
+/* ==================== AGUA SOMERA / PROFUNDA + JUNCOS Y NENÚFARES ==================== */
+
+function createWaterTile(variant: number, deep: boolean): Sprite {
   const w = 66;
   const h = 34;
   const cx = 33;
@@ -239,25 +446,25 @@ function createWaterTile(variant: number): Sprite {
   clipIsoDiamond(ctx, cx, cy);
   ctx.clip();
 
-  ctx.fillStyle = '#12293c';
+  ctx.fillStyle = deep ? '#0e2234' : '#163448';
   ctx.fillRect(0, 0, w, h);
 
   if (variant === 0) {
-    ctx.strokeStyle = 'rgba(132, 189, 223, 0.2)';
+    ctx.strokeStyle = deep ? 'rgba(116, 174, 212, 0.16)' : 'rgba(152, 206, 232, 0.22)';
     ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.moveTo(20, 15);
-    ctx.quadraticCurveTo(28, 13.5, 36, 15);
+    ctx.moveTo(19, 15);
+    ctx.quadraticCurveTo(28, 13.5, 37, 15);
     ctx.stroke();
   } else if (variant === 1) {
-    ctx.strokeStyle = 'rgba(132, 189, 223, 0.16)';
+    ctx.strokeStyle = deep ? 'rgba(116, 174, 212, 0.14)' : 'rgba(152, 206, 232, 0.18)';
     ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.moveTo(29, 20);
-    ctx.quadraticCurveTo(37, 18.8, 44, 20);
+    ctx.moveTo(28, 20);
+    ctx.quadraticCurveTo(37, 18.8, 45, 20);
     ctx.stroke();
   } else if (variant === 2) {
-    ctx.strokeStyle = 'rgba(202, 232, 248, 0.14)';
+    ctx.strokeStyle = 'rgba(202, 232, 248, 0.13)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(24, 17);
@@ -267,6 +474,87 @@ function createWaterTile(variant: number): Sprite {
 
   ctx.restore();
   return { canvas, ax: cx, ay: cy };
+}
+
+function createReedsSprite(variant: number): Sprite {
+  const { canvas, ctx } = makeCanvas(34, 38);
+  const sx = 17;
+  const sy = 30;
+  const rand = seededRand(variant === 0 ? 501 : 509);
+
+  // Pequeña onda en la base del agua
+  ctx.strokeStyle = 'rgba(156, 206, 232, 0.22)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.ellipse(sx, sy, 9, 3.6, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const stalks = variant === 0 ? [-6, -2, 1, 5, 8] : [-7, -3, 0, 4];
+  for (let i = 0; i < stalks.length; i++) {
+    const ox = stalks[i];
+    const h = 15 + rand() * 11;
+    const lean = (rand() - 0.5) * 6;
+    ctx.strokeStyle = i % 2 === 0 ? '#24472c' : '#355e39';
+    ctx.lineWidth = 1.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sx + ox, sy);
+    ctx.quadraticCurveTo(sx + ox + lean * 0.4, sy - h * 0.55, sx + ox + lean, sy - h);
+    ctx.stroke();
+
+    // Espiga oscura de totora/junco en un par de tallos
+    if (i === 1 || i === 3) {
+      ctx.strokeStyle = '#5c3c24';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(sx + ox + lean * 0.8, sy - h * 0.72);
+      ctx.lineTo(sx + ox + lean * 0.96, sy - h * 0.94);
+      ctx.stroke();
+    }
+  }
+
+  return { canvas, ax: sx, ay: sy };
+}
+
+function createLilyPadSprite(withBloom: boolean): Sprite {
+  const { canvas, ctx } = makeCanvas(30, 20);
+  const sx = 15;
+  const sy = 10;
+
+  ctx.fillStyle = 'rgba(6, 15, 24, 0.4)';
+  ctx.beginPath();
+  ctx.ellipse(sx + 1, sy + 1.5, 8.5, 4.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Hoja de nenúfar con muesca
+  ctx.fillStyle = '#255033';
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.ellipse(sx, sy, 8, 4, 0, 0.35, Math.PI * 2 - 0.25);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = '#386e46';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(sx - 5, sy - 1);
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(sx - 2, sy + 2.5);
+  ctx.stroke();
+
+  if (withBloom) {
+    ctx.fillStyle = '#c4526b';
+    ctx.beginPath();
+    ctx.arc(sx - 1.5, sy - 1.2, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f7dce2';
+    ctx.beginPath();
+    ctx.arc(sx - 1.5, sy - 1.6, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return { canvas, ax: sx, ay: sy };
 }
 
 function createWallSprite(height: number): Sprite {
@@ -529,7 +817,6 @@ function drawLeafCluster(
   }
 }
 
-// 1. Abeto oscuro medieval
 function createPineTreeSprite(): Sprite {
   const { canvas, ctx } = makeCanvas(86, 112);
   const sx = 43;
@@ -617,7 +904,6 @@ function createPineTreeSprite(): Sprite {
   return { canvas, ax: sx, ay: sy };
 }
 
-// 2. Roble antiguo nudoso
 function createOakTreeSprite(): Sprite {
   const { canvas, ctx } = makeCanvas(92, 112);
   const sx = 46;
@@ -679,7 +965,6 @@ function createOakTreeSprite(): Sprite {
   return { canvas, ax: sx, ay: sy };
 }
 
-// 3. NUEVO: Sauce llorón cenizo (cortinas colgantes melancólicas)
 function createWillowTreeSprite(): Sprite {
   const { canvas, ctx } = makeCanvas(98, 112);
   const sx = 49;
@@ -691,7 +976,6 @@ function createWillowTreeSprite(): Sprite {
   ctx.ellipse(sx + 1, sy + 2, 31, 12.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Tronco inclinado viejo y raíces gruesas
   ctx.fillStyle = '#2b241f';
   ctx.beginPath();
   ctx.moveTo(sx - 13, sy + 3);
@@ -713,7 +997,6 @@ function createWillowTreeSprite(): Sprite {
   ctx.quadraticCurveTo(sx - 6, sy - 18, sx - 8, sy - 1);
   ctx.stroke();
 
-  // Cortinas traseras oscuras colgando casi hasta el suelo
   const backVines = [-28, -22, -16, -9, 10, 17, 23, 28];
   for (const vx of backVines) {
     const topY = sy - 56 + Math.abs(vx) * 0.42;
@@ -727,11 +1010,9 @@ function createWillowTreeSprite(): Sprite {
     ctx.stroke();
   }
 
-  // Bóveda superior frondosa en verde salvia / bruma
   drawLeafCluster(ctx, sx, sy - 58, 28, 15, 42, ['#142c24', '#1b3b30', '#10231d'], rand);
   drawLeafCluster(ctx, sx - 6, sy - 63, 20, 11, 28, ['#234a3c', '#2e5d4c', '#3c6e5b'], rand);
 
-  // Cortinas frontales de hojas finas colgando por capas
   const frontVines = [-31, -25, -19, -13, -6, 1, 8, 15, 21, 27, 31];
   const vinePalette = ['#1d3d31', '#274f40', '#336351', '#457563'];
   for (const vx of frontVines) {
@@ -745,7 +1026,6 @@ function createWillowTreeSprite(): Sprite {
     ctx.quadraticCurveTo(sx + vx + sway * 0.4, topY + len * 0.5, sx + vx + sway, topY + len);
     ctx.stroke();
 
-    // Hojitas estrechas a lo largo de la liana
     for (let k = 0; k < 6; k++) {
       const t = (k + 0.5) / 6;
       const ly = topY + len * t;
@@ -757,13 +1037,11 @@ function createWillowTreeSprite(): Sprite {
     }
   }
 
-  // Brillos suaves de luna en la parte más alta
   drawLeafCluster(ctx, sx - 9, sy - 68, 12, 5.5, 14, ['#4d7f6c', '#639481'], rand);
 
   return { canvas, ax: sx, ay: sy };
 }
 
-// 4. NUEVO: Abedul espectral de corteza blanca y copa cobriza/dorada
 function createBirchTreeSprite(): Sprite {
   const { canvas, ctx } = makeCanvas(92, 114);
   const sx = 46;
@@ -775,7 +1053,6 @@ function createBirchTreeSprite(): Sprite {
   ctx.ellipse(sx + 1, sy + 2, 23, 10, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Hojas cobrizas caídas sobre la tierra junto a las raíces
   const fallen = [
     [-14, 2],
     [-8, 5],
@@ -791,7 +1068,6 @@ function createBirchTreeSprite(): Sprite {
     ctx.fill();
   }
 
-  // Tronco principal esbelto en corteza blanca-ceniza + segundo tallo bifurcado
   const drawBirchTrunk = (
     x0: number,
     y0: number,
@@ -809,7 +1085,6 @@ function createBirchTreeSprite(): Sprite {
     ctx.quadraticCurveTo(x1, y1, x2, y2);
     ctx.stroke();
 
-    // Lado iluminado blanco pálido
     ctx.strokeStyle = '#c8cbd2';
     ctx.lineWidth = wBase * 0.55;
     ctx.beginPath();
@@ -817,7 +1092,6 @@ function createBirchTreeSprite(): Sprite {
     ctx.quadraticCurveTo(x1 - wBase * 0.2, y1, x2 - wBase * 0.15, y2);
     ctx.stroke();
 
-    // Marcas horizontales negras típicas del abedul
     ctx.strokeStyle = '#1f1d24';
     ctx.lineWidth = 1.2;
     for (let t = 0.14; t <= 0.86; t += 0.14) {
@@ -833,7 +1107,6 @@ function createBirchTreeSprite(): Sprite {
   drawBirchTrunk(sx - 2, sy + 2, sx - 6, sy - 24, sx - 9, sy - 54, 6.2);
   drawBirchTrunk(sx + 3, sy + 2, sx + 7, sy - 22, sx + 12, sy - 48, 4.4);
 
-  // Ramas finas pálidas hacia la copa
   ctx.strokeStyle = '#9b9ea8';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
@@ -845,7 +1118,6 @@ function createBirchTreeSprite(): Sprite {
   ctx.lineTo(sx + 22, sy - 52);
   ctx.stroke();
 
-  // Copa ligera y aireada en tonos bronce, cobre otoñal y oro viejo
   drawLeafCluster(ctx, sx, sy - 56, 24, 15, 34, ['#3d2113', '#542d16', '#6b3b1b'], rand);
   drawLeafCluster(ctx, sx - 13, sy - 54, 13, 11, 22, ['#6e3c19', '#8c5122', '#522c14'], rand);
   drawLeafCluster(ctx, sx + 13, sy - 51, 12, 10, 20, ['#5c3216', '#7d461d'], rand);
@@ -855,7 +1127,6 @@ function createBirchTreeSprite(): Sprite {
   return { canvas, ax: sx, ay: sy };
 }
 
-// 5. Árbol tétrico: Fresno muerto esquelético
 function createDeadTreeSprite(): Sprite {
   const { canvas, ctx } = makeCanvas(92, 112);
   const sx = 46;
@@ -927,7 +1198,6 @@ function createDeadTreeSprite(): Sprite {
   return { canvas, ax: sx, ay: sy };
 }
 
-// 6. Árbol tétrico del Eclipse
 function createCursedTreeSprite(): Sprite {
   const { canvas, ctx } = makeCanvas(92, 112);
   const sx = 46;
@@ -1050,8 +1320,6 @@ function createStumpSprite(withMushrooms: boolean): Sprite {
   return { canvas, ax: sx, ay: sy };
 }
 
-/* ==================== ZARZAL DE BAYAS SILVESTRES ==================== */
-
 function createBushSprite(withBerries: boolean): Sprite {
   const { canvas, ctx } = makeCanvas(56, 46);
   const sx = 28;
@@ -1133,7 +1401,7 @@ function createBushSprite(withBerries: boolean): Sprite {
   return { canvas, ax: sx, ay: sy };
 }
 
-/* ==================== ROCAS Y VETAS MINERALES DETALLADAS (4) ==================== */
+/* ==================== ROCAS Y VETAS MINERALES (4) ==================== */
 
 function fillPoly(ctx: CanvasRenderingContext2D, sx: number, sy: number, pts: [number, number][], color: string) {
   ctx.fillStyle = color;
@@ -1146,7 +1414,6 @@ function fillPoly(ctx: CanvasRenderingContext2D, sx: number, sy: number, pts: [n
   ctx.fill();
 }
 
-// 1. Peña musgosa con piedras secundarias, grietas y líquenes
 function createBoulderSprite(): Sprite {
   const { canvas, ctx } = makeCanvas(64, 52);
   const sx = 32;
@@ -1158,20 +1425,14 @@ function createBoulderSprite(): Sprite {
   ctx.ellipse(sx + 1, sy + 2, 22, 9.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Piedra trasera izquierda
   fillPoly(ctx, sx, sy, [[-20, 1], [-17, -11], [-9, -15], [-2, -6], [-6, 4]], '#31343e');
   fillPoly(ctx, sx, sy, [[-17, -11], [-9, -15], [-5, -8], [-12, -5]], '#4d5261');
 
-  // Peña principal multicara
   fillPoly(ctx, sx, sy, [[-13, 3], [-10, -14], [-1, -22], [11, -17], [17, -4], [13, 6], [-2, 8]], '#383b46');
-  // Cara media izquierda
   fillPoly(ctx, sx, sy, [[-13, 3], [-10, -14], [-1, -22], [2, -9], [-2, 8]], '#4d5160');
-  // Cara superior iluminada
   fillPoly(ctx, sx, sy, [[-10, -14], [-1, -22], [11, -17], [5, -10], [-4, -9]], '#6e7487');
-  // Sombra baja derecha
   fillPoly(ctx, sx, sy, [[2, -9], [11, -17], [17, -4], [13, 6], [-2, 8]], '#2a2d36');
 
-  // Textura granulada de piedra y grietas profundas
   for (let i = 0; i < 20; i++) {
     const px = sx - 10 + rand() * 22;
     const py = sy - 16 + rand() * 20;
@@ -1189,16 +1450,13 @@ function createBoulderSprite(): Sprite {
   ctx.lineTo(sx + 10, sy - 6);
   ctx.stroke();
 
-  // Musgo orgánico sobre el hombro superior izquierdo
   drawLeafCluster(ctx, sx - 5, sy - 13, 7, 4, 14, ['#214526', '#2e5c33', '#3f7342'], rand);
-  // Guijarros sueltos al frente
   fillPoly(ctx, sx, sy, [[14, 4], [18, 1], [21, 5], [16, 7]], '#4c505e');
   fillPoly(ctx, sx, sy, [[-17, 5], [-13, 3], [-11, 7], [-16, 8]], '#3e424e');
 
   return { canvas, ax: sx, ay: sy };
 }
 
-// 2. Pizarra fracturada con nódulos y filos claros de Pedernal
 function createFlintRockSprite(): Sprite {
   const { canvas, ctx } = makeCanvas(64, 52);
   const sx = 32;
@@ -1209,19 +1467,15 @@ function createFlintRockSprite(): Sprite {
   ctx.ellipse(sx, sy + 2, 21, 9, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Placas inclinadas de pizarra oscura
   fillPoly(ctx, sx, sy, [[-17, 2], [-12, -16], [-2, -23], [6, -15], [2, 5], [-10, 6]], '#2c2f3a');
   fillPoly(ctx, sx, sy, [[-12, -16], [-2, -23], [1, -13], [-8, -6]], '#4a4f61');
 
-  // Segunda placa angulosa derecha
   fillPoly(ctx, sx, sy, [[-2, 5], [2, -14], [12, -20], [19, -5], [13, 6]], '#242731');
   fillPoly(ctx, sx, sy, [[2, -14], [12, -20], [14, -10], [4, -5]], '#414657');
 
-  // Nódulos de pedernal vítreo oscuro con bordes de fractura marfil
   fillPoly(ctx, sx, sy, [[-9, -6], [-3, -15], [3, -11], [-1, -2]], '#171922');
   fillPoly(ctx, sx, sy, [[5, -8], [12, -13], [15, -5], [8, -1]], '#14161e');
 
-  // Aristas afiladas luminosas típicas del pedernal lascado
   ctx.strokeStyle = '#cfd6e3';
   ctx.lineWidth = 1.35;
   ctx.beginPath();
@@ -1242,14 +1496,12 @@ function createFlintRockSprite(): Sprite {
   ctx.lineTo(sx + 12, sy - 13);
   ctx.stroke();
 
-  // Lascas de pedernal caídas en el suelo
   fillPoly(ctx, sx, sy, [[-16, 6], [-11, 3], [-8, 7]], '#7b8294');
   fillPoly(ctx, sx, sy, [[13, 7], [18, 4], [20, 8]], '#5b6172');
 
   return { canvas, ax: sx, ay: sy };
 }
 
-// 3. Veta de hierro oxidado (filones metálicos y herrumbre)
 function createIronVeinSprite(): Sprite {
   const { canvas, ctx } = makeCanvas(64, 52);
   const sx = 32;
@@ -1261,12 +1513,10 @@ function createIronVeinSprite(): Sprite {
   ctx.ellipse(sx + 1, sy + 2, 22, 9.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Base rocosa carbón-pardo
   fillPoly(ctx, sx, sy, [[-16, 3], [-13, -12], [-4, -22], [9, -20], [18, -6], [14, 6], [-3, 8]], '#2e2b33');
   fillPoly(ctx, sx, sy, [[-13, -12], [-4, -22], [3, -11], [-6, -2]], '#46414c');
   fillPoly(ctx, sx, sy, [[-4, -22], [9, -20], [11, -11], [2, -10]], '#59525e');
 
-  // Vetas gruesas de mena de hierro oxidado incrustadas en la roca
   fillPoly(ctx, sx, sy, [[-11, -5], [-4, -17], [1, -14], [-3, -4], [-8, 1]], '#7c3c22');
   fillPoly(ctx, sx, sy, [[-9, -6], [-4, -16], [-1, -13], [-5, -5]], '#b05b32');
 
@@ -1275,7 +1525,6 @@ function createIronVeinSprite(): Sprite {
 
   fillPoly(ctx, sx, sy, [[-3, 3], [4, -4], [9, 1], [3, 6]], '#874224');
 
-  // Destellos metálicos de acero/hierro crudo sobre las vetas
   const glints: [number, number][] = [
     [-4, -14],
     [-6, -8],
@@ -1292,7 +1541,6 @@ function createIronVeinSprite(): Sprite {
     ctx.fillRect(sx + gx - 0.5, sy + gy - 0.5, 1.2, 1.2);
   }
 
-  // Polvo de óxido y trozos de mena al pie
   for (let i = 0; i < 10; i++) {
     ctx.fillStyle = rand() > 0.5 ? 'rgba(168, 86, 46, 0.55)' : 'rgba(92, 46, 26, 0.55)';
     ctx.fillRect(sx - 14 + rand() * 28, sy + 1 + rand() * 6, 2, 1.4);
@@ -1301,7 +1549,6 @@ function createIronVeinSprite(): Sprite {
   return { canvas, ax: sx, ay: sy };
 }
 
-// 4. Afloramiento de Obsidiana (agujas negras vítreas con reflejo del Eclipse)
 function createObsidianSprite(): Sprite {
   const { canvas, ctx } = makeCanvas(64, 58);
   const sx = 32;
@@ -1312,23 +1559,18 @@ function createObsidianSprite(): Sprite {
   ctx.ellipse(sx, sy + 2, 21, 9, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Base de basalto oscuro
   fillPoly(ctx, sx, sy, [[-17, 2], [-10, -8], [10, -7], [17, 2], [9, 7], [-10, 7]], '#1c1926');
 
-  // Aguja izquierda inclinada
   fillPoly(ctx, sx, sy, [[-13, 1], [-18, -19], [-8, -13], [-5, 3]], '#0b0912');
   fillPoly(ctx, sx, sy, [[-18, -19], [-11, -11], [-13, 1]], '#241d38');
 
-  // Aguja derecha inclinada
   fillPoly(ctx, sx, sy, [[5, 3], [8, -14], [18, -22], [14, 1]], '#0b0912');
   fillPoly(ctx, sx, sy, [[8, -14], [18, -22], [11, -5], [5, 3]], '#1f1833');
 
-  // Aguja central alta (cristal volcánico facetado)
   fillPoly(ctx, sx, sy, [[-7, 4], [-5, -18], [0, -33], [7, -16], [6, 5]], '#08060e');
   fillPoly(ctx, sx, sy, [[-7, 4], [-5, -18], [0, -33], [1, -11], [-1, 5]], '#1d1630');
   fillPoly(ctx, sx, sy, [[-5, -18], [0, -33], [2, -19], [-2, -13]], '#3a2d5c');
 
-  // Filos especulares en plata lunar y violeta tenue
   ctx.strokeStyle = 'rgba(214, 196, 255, 0.85)';
   ctx.lineWidth = 1.25;
   ctx.beginPath();
@@ -1346,7 +1588,6 @@ function createObsidianSprite(): Sprite {
   ctx.lineTo(sx + 11, sy - 10);
   ctx.stroke();
 
-  // Pequeños cristales en la base
   fillPoly(ctx, sx, sy, [[-12, 6], [-9, -1], [-6, 6]], '#261e3d');
   fillPoly(ctx, sx, sy, [[8, 6], [12, -2], [15, 5]], '#1c152e');
 
@@ -1550,16 +1791,41 @@ let cachedAtlas: SpriteAtlas | null = null;
 export function getSpriteAtlas(): SpriteAtlas {
   if (cachedAtlas) return cachedAtlas;
   cachedAtlas = {
-    grass: [createGrassTile(0), createGrassTile(1), createGrassTile(2), createGrassTile(3)],
-    dirt: [createDirtTile(0), createDirtTile(1)],
-    woodFloor: createWoodFloorTile(),
-    stoneFloor: createStoneFloorTile(),
-    water: [
-      createWaterTile(0),
-      createWaterTile(1),
-      createWaterTile(2),
-      createWaterTile(3)
+    grass: [
+      createGrassTile(0),
+      createGrassTile(1),
+      createGrassTile(2),
+      createGrassTile(3),
+      createGrassTile(4),
+      createGrassTile(5),
+      createGrassTile(6),
+      createGrassTile(7)
     ],
+    dirt: [
+      createDirtTile(0),
+      createDirtTile(1),
+      createDirtTile(2),
+      createDirtTile(3),
+      createDirtTile(4),
+      createDirtTile(5)
+    ],
+    woodFloor: createWoodFloorTile(),
+    bridgeDeck: createBridgeDeckSprite(),
+    stoneFloor: createStoneFloorTile(),
+    waterShallow: [
+      createWaterTile(0, false),
+      createWaterTile(1, false),
+      createWaterTile(2, false),
+      createWaterTile(3, false)
+    ],
+    waterDeep: [
+      createWaterTile(0, true),
+      createWaterTile(1, true),
+      createWaterTile(2, true),
+      createWaterTile(3, true)
+    ],
+    reeds: [createReedsSprite(0), createReedsSprite(1)],
+    lilyPad: [createLilyPadSprite(false), createLilyPadSprite(true)],
     wallTall: createWallSprite(44),
     wallCut: createWallSprite(12),
     woodWallTall: createWoodWallSprite(40),
