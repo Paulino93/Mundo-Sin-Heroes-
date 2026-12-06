@@ -1,6 +1,9 @@
 import React, { useRef, useState } from 'react';
 import type { Item, NearbyAction, PlayerState, TileGround } from '../engine/types';
 import type { Recipe, RecipeCategory } from '../engine/crafting';
+import type { MacroRegion, MacroState, TradeOffer } from '../engine/macro';
+import { ContinentCodex } from './ContinentCodex';
+import { TradeModal } from './TradeModal';
 import {
   AstrolabeStar,
   AxeSigil,
@@ -11,6 +14,7 @@ import {
   CampfireSigil,
   ChestSigil,
   CloseSigil,
+  CodexSigil,
   CraftSigil,
   EnergySigil,
   EyeSigil,
@@ -40,7 +44,9 @@ interface HudProps {
   fps: number;
   chunkCoord: { cx: number; cy: number };
   loadedChunks: number;
+  currentRegionName: string | null;
   player: PlayerState;
+  playerCoins: number;
   standingGround: TileGround;
   currentWeight: number;
   nearbyAction: NearbyAction | null;
@@ -50,9 +56,12 @@ interface HudProps {
   isSilenced: boolean;
   nightVisionActive: boolean;
   statusMessage: string | null;
-  modalMode: 'none' | 'inventory' | 'chest' | 'dialogue' | 'craft';
+  modalMode: 'none' | 'inventory' | 'chest' | 'dialogue' | 'craft' | 'codex' | 'trade';
   dialogueSpeaker: string;
   dialogueText: string;
+  tradeNpcName: string;
+  tradeRegion: MacroRegion | null;
+  macroState: MacroState;
   chestItems: Item[];
   recipeStates: RecipeViewState[];
   onJoystickChange: (dx: number, dy: number) => void;
@@ -63,6 +72,10 @@ interface HudProps {
   onRest: () => void;
   onOpenInventory: () => void;
   onOpenCraft: () => void;
+  onOpenCodex: () => void;
+  onTrackRegion: (regionId: string | null) => void;
+  onBuyOffer: (offer: TradeOffer) => void;
+  onSellItem: (itemId: string) => void;
   onExecuteRecipe: (recipeId: string) => void;
   onCloseModal: () => void;
   onUseItem: (itemId: string) => void;
@@ -182,7 +195,9 @@ export function HudOverlay(props: HudProps) {
     fps,
     chunkCoord,
     loadedChunks,
+    currentRegionName,
     player,
+    playerCoins,
     standingGround,
     currentWeight,
     nearbyAction,
@@ -195,6 +210,9 @@ export function HudOverlay(props: HudProps) {
     modalMode,
     dialogueSpeaker,
     dialogueText,
+    tradeNpcName,
+    tradeRegion,
+    macroState,
     chestItems,
     recipeStates,
     onJoystickChange,
@@ -205,6 +223,10 @@ export function HudOverlay(props: HudProps) {
     onRest,
     onOpenInventory,
     onOpenCraft,
+    onOpenCodex,
+    onTrackRegion,
+    onBuyOffer,
+    onSellItem,
     onExecuteRecipe,
     onCloseModal,
     onUseItem,
@@ -239,7 +261,6 @@ export function HudOverlay(props: HudProps) {
   const celDeg = celStart - celestialProgress * (celStart - celEnd);
   const orbPos = polarToXY(crownCx, crownCy, 174, celDeg);
 
-  // Arcos capilares concéntricos con longitud exacta (incluso en estado fracturado)
   const vitalStart = 119;
   const vitalEnd = 61;
   const vitalSpan = vitalStart - vitalEnd;
@@ -601,9 +622,26 @@ export function HudOverlay(props: HudProps) {
           </span>
         </button>
 
+        {/* Ala izquierda: Códice del Continente */}
+        <button
+          className={`crown-wing-btn ${macroState.trackedRegionId ? 'is-active' : ''}`}
+          style={{ left: 10 }}
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowChronicleMeta(false);
+            setShowVitalDetails(false);
+            onOpenCodex();
+          }}
+          aria-label="Códice del Continente"
+        >
+          <CodexSigil size={16} />
+          <span className="crown-wing-tag">CÓDICE</span>
+        </button>
+
+        {/* Botón secundario bajo el Códice: Descansar 2h */}
         <button
           className={`crown-wing-btn ${nearCampfire ? 'is-active' : ''}`}
-          style={{ left: 10 }}
+          style={{ left: 10, top: 68 }}
           onClick={(e) => {
             e.stopPropagation();
             onRest();
@@ -614,6 +652,7 @@ export function HudOverlay(props: HudProps) {
           <span className="crown-wing-tag">2H</span>
         </button>
 
+        {/* Ala derecha: Crónica y FPS */}
         <button
           className={`crown-wing-btn ${showChronicleMeta ? 'is-active' : ''}`}
           style={{ right: 10 }}
@@ -628,6 +667,28 @@ export function HudOverlay(props: HudProps) {
           <span className="crown-wing-tag eclipse-tabular">{fps}</span>
         </button>
       </div>
+
+      {/* Nombre de la región si el jugador está dentro de un asentamiento o ruina */}
+      {currentRegionName && !statusMessage && !showChronicleMeta && !showVitalDetails && (
+        <div
+          className="eclipse-font-display"
+          style={{
+            position: 'absolute',
+            top: 95,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            fontSize: 9.5,
+            color: 'rgba(232, 214, 168, 0.78)',
+            letterSpacing: '0.12em',
+            textTransform: 'uppercase',
+            textShadow: '0 1px 6px #000',
+            pointerEvents: 'none',
+            whiteSpace: 'nowrap'
+          }}
+        >
+          ◆ {currentRegionName} ◆
+        </div>
+      )}
 
       {showVitalDetails && modalMode === 'none' && (
         <div
@@ -672,7 +733,7 @@ export function HudOverlay(props: HudProps) {
             top: 96,
             left: '50%',
             transform: 'translateX(-50%)',
-            width: 224,
+            width: 228,
             padding: '10px 14px 12px',
             display: 'grid',
             gap: 8,
@@ -825,7 +886,6 @@ export function HudOverlay(props: HudProps) {
               strokeWidth="1.2"
               strokeDasharray="4 6"
               className="orbital-ring-spin"
-              style={{ transformOrigin: '58px 58px' }}
             />
             <g stroke="var(--hud-thread)" strokeWidth="1.2">
               <line x1="58" y1="3" x2="58" y2="11" />
@@ -926,7 +986,6 @@ export function HudOverlay(props: HudProps) {
                 strokeWidth="1.25"
                 strokeDasharray="6 5 2 5"
                 className="orbital-ring-spin"
-                style={{ transformOrigin: `${fanCx}px ${fanCy}px` }}
               />
             )}
           </svg>
@@ -991,7 +1050,6 @@ export function HudOverlay(props: HudProps) {
             </span>
           </button>
 
-          {/* Medallón Central Unificado (Combate + Recolección + Interacción) */}
           <button
             className={`action-medallion-btn ${nearbyAction ? 'is-ready' : ''} ${
               actionIsCombat ? 'is-combat' : actionIsArcane ? 'is-arcane' : ''
@@ -1027,7 +1085,31 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
-      {/* ==================== MODAL DE OFICIOS, REFUGIO Y EDICTOS ==================== */}
+      {/* ==================== CÓDICE DEL CONTINENTE ==================== */}
+      {modalMode === 'codex' && (
+        <ContinentCodex
+          day={day}
+          playerChunk={chunkCoord}
+          macroState={macroState}
+          onTrackRegion={onTrackRegion}
+          onClose={onCloseModal}
+        />
+      )}
+
+      {/* ==================== TRUEQUE EN ASENTAMIENTO ==================== */}
+      {modalMode === 'trade' && tradeRegion && (
+        <TradeModal
+          npcName={tradeNpcName}
+          region={tradeRegion}
+          playerCoins={playerCoins}
+          playerInventory={player.inventory}
+          onBuyOffer={onBuyOffer}
+          onSellItem={onSellItem}
+          onClose={onCloseModal}
+        />
+      )}
+
+      {/* ==================== MODAL DE OFICIOS Y TRAZOS ==================== */}
       {modalMode === 'craft' && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
@@ -1185,7 +1267,8 @@ export function HudOverlay(props: HudProps) {
                   {modalMode === 'chest' ? 'Arcón y Pertrechos' : 'Pertrechos del Viajero'}
                 </div>
                 <div className="eclipse-tabular" style={{ fontSize: 13, color: '#a59eb0', marginTop: 2 }}>
-                  Tiempo suspendido · Carga {currentWeight.toFixed(1)} / {player.maxWeight} kg
+                  Carga {currentWeight.toFixed(1)} / {player.maxWeight} kg ·{' '}
+                  <span style={{ color: '#f2da99' }}>{playerCoins} monedas</span>
                 </div>
               </div>
 
