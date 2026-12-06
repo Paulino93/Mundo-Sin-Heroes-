@@ -14,15 +14,24 @@ export interface SpriteAtlas {
   water: Sprite[];
   wallTall: Sprite;
   wallCut: Sprite;
+  woodWallTall: Sprite;
+  woodWallCut: Sprite;
   doorClosed: Sprite;
   doorCut: Sprite;
   doorOpen: Sprite;
   treePine: Sprite;
   treeOak: Sprite;
+  stumpEmpty: Sprite;
+  stumpMushrooms: Sprite;
   bushEmpty: Sprite;
   bushBerries: Sprite;
   rock: Sprite;
   chest: Sprite;
+  campfireBase: Sprite;
+  campfireOut: Sprite;
+  brazierBase: Sprite;
+  stakes: Sprite;
+  groundPile: Sprite;
 }
 
 function makeCanvas(w: number, h: number) {
@@ -42,9 +51,8 @@ function seededRand(seed: number) {
 }
 
 function clipIsoDiamond(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
-  // Ligero sobrepaso de 0.7px para eliminar líneas finas entre casillas contiguas
-  const hw = TILE_W / 2 + 0.7;
-  const hh = TILE_H / 2 + 0.4;
+  const hw = TILE_W / 2 + 0.8;
+  const hh = TILE_H / 2 + 0.45;
   ctx.beginPath();
   ctx.moveTo(cx, cy - hh);
   ctx.lineTo(cx + hw, cy);
@@ -65,35 +73,29 @@ function createGrassTile(variant: number): Sprite {
   clipIsoDiamond(ctx, cx, cy);
   ctx.clip();
 
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, variant % 2 === 0 ? '#2b3d2b' : '#273828');
-  grad.addColorStop(1, variant % 2 === 0 ? '#1e2c20' : '#1b281d');
-  ctx.fillStyle = grad;
+  ctx.fillStyle = variant % 2 === 0 ? '#243525' : '#223223';
   ctx.fillRect(0, 0, w, h);
 
-  // Manchas de musgo y suelo orgánico
   for (let i = 0; i < 16; i++) {
     const x = 6 + rand() * 54;
     const y = 4 + rand() * 26;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(62, 92, 54, 0.28)' : 'rgba(18, 28, 20, 0.3)';
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(60, 88, 52, 0.28)' : 'rgba(16, 26, 18, 0.28)';
     ctx.beginPath();
     ctx.ellipse(x, y, 2.2 + rand() * 3.5, 1.1 + rand() * 1.6, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Briznas de hierba fina
   ctx.lineWidth = 1;
   for (let i = 0; i < 14; i++) {
     const x = 10 + rand() * 46;
     const y = 7 + rand() * 20;
-    ctx.strokeStyle = rand() > 0.35 ? 'rgba(92, 126, 78, 0.55)' : 'rgba(128, 146, 94, 0.38)';
+    ctx.strokeStyle = rand() > 0.35 ? 'rgba(92, 126, 78, 0.55)' : 'rgba(128, 146, 94, 0.36)';
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x + (rand() - 0.5) * 3, y - 2.5 - rand() * 2.5);
     ctx.stroke();
   }
 
-  // Pequeños tréboles / flores secas en una variante
   if (variant === 2) {
     ctx.fillStyle = 'rgba(214, 198, 146, 0.45)';
     ctx.fillRect(28, 15, 2, 2);
@@ -116,18 +118,14 @@ function createDirtTile(variant: number): Sprite {
   clipIsoDiamond(ctx, cx, cy);
   ctx.clip();
 
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, variant === 0 ? '#4d3e30' : '#47392c');
-  grad.addColorStop(1, '#362b21');
-  ctx.fillStyle = grad;
+  ctx.fillStyle = variant === 0 ? '#433529' : '#3f3227';
   ctx.fillRect(0, 0, w, h);
 
-  // Grano y guijarros del camino
   for (let i = 0; i < 22; i++) {
     const x = 8 + rand() * 50;
     const y = 5 + rand() * 24;
     const r = 0.9 + rand() * 1.6;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(116, 96, 74, 0.42)' : 'rgba(34, 24, 18, 0.45)';
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(114, 94, 72, 0.4)' : 'rgba(30, 21, 15, 0.42)';
     ctx.beginPath();
     ctx.ellipse(x, y, r * 1.3, r * 0.75, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -151,7 +149,6 @@ function createWoodFloorTile(): Sprite {
   ctx.fillStyle = '#533c29';
   ctx.fillRect(0, 0, w, h);
 
-  // Tablones paralelos al eje isométrico
   ctx.strokeStyle = 'rgba(26, 17, 10, 0.65)';
   ctx.lineWidth = 1.2;
   for (let i = -3; i <= 4; i++) {
@@ -161,7 +158,6 @@ function createWoodFloorTile(): Sprite {
     ctx.lineTo(cx + 34, cy + off + 17);
     ctx.stroke();
 
-    // Brillo de veta
     ctx.strokeStyle = 'rgba(136, 102, 70, 0.24)';
     ctx.beginPath();
     ctx.moveTo(cx - 34, cy + off - 15.5);
@@ -170,7 +166,6 @@ function createWoodFloorTile(): Sprite {
     ctx.strokeStyle = 'rgba(26, 17, 10, 0.65)';
   }
 
-  // Clavos de hierro
   ctx.fillStyle = '#201812';
   ctx.fillRect(24, 14, 1.8, 1.8);
   ctx.fillRect(40, 20, 1.8, 1.8);
@@ -190,13 +185,9 @@ function createStoneFloorTile(): Sprite {
   clipIsoDiamond(ctx, cx, cy);
   ctx.clip();
 
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, '#414350');
-  grad.addColorStop(1, '#2a2c36');
-  ctx.fillStyle = grad;
+  ctx.fillStyle = '#363844';
   ctx.fillRect(0, 0, w, h);
 
-  // Juntas de losas medievales
   ctx.strokeStyle = 'rgba(14, 14, 20, 0.72)';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
@@ -206,7 +197,6 @@ function createStoneFloorTile(): Sprite {
   ctx.lineTo(17, 25);
   ctx.stroke();
 
-  // Destello de arista en piedra
   ctx.strokeStyle = 'rgba(154, 160, 184, 0.22)';
   ctx.beginPath();
   ctx.moveTo(17, 8);
@@ -217,7 +207,8 @@ function createStoneFloorTile(): Sprite {
   return { canvas, ax: cx, ay: cy };
 }
 
-function createWaterTile(frame: number): Sprite {
+// Agua continua sin degradado por rombo (elimina el efecto de mosaico en cuadrícula)
+function createWaterTile(variant: number): Sprite {
   const w = 66;
   const h = 34;
   const cx = 33;
@@ -228,92 +219,91 @@ function createWaterTile(frame: number): Sprite {
   clipIsoDiamond(ctx, cx, cy);
   ctx.clip();
 
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, '#16344a');
-  grad.addColorStop(0.55, '#12293c');
-  grad.addColorStop(1, '#0d1e2e');
-  ctx.fillStyle = grad;
+  ctx.fillStyle = '#12293c';
   ctx.fillRect(0, 0, w, h);
 
-  // Ondas suaves que se desplazan entre los 2 fotogramas
-  const shift = frame === 0 ? 0 : 5;
-  ctx.strokeStyle = 'rgba(128, 186, 218, 0.24)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(16 + shift, 13);
-  ctx.quadraticCurveTo(25 + shift, 11, 33 + shift, 13);
-  ctx.moveTo(28 - shift, 21);
-  ctx.quadraticCurveTo(37 - shift, 19.5, 45 - shift, 21);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(202, 232, 248, 0.16)';
-  ctx.beginPath();
-  ctx.moveTo(24 + shift * 0.5, 17);
-  ctx.lineTo(36 + shift * 0.5, 17);
-  ctx.stroke();
+  // Solo algunas variantes llevan ondas sutiles repartidas de forma orgánica
+  if (variant === 0) {
+    ctx.strokeStyle = 'rgba(132, 189, 223, 0.2)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(20, 15);
+    ctx.quadraticCurveTo(28, 13.5, 36, 15);
+    ctx.stroke();
+  } else if (variant === 1) {
+    ctx.strokeStyle = 'rgba(132, 189, 223, 0.16)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(29, 20);
+    ctx.quadraticCurveTo(37, 18.8, 44, 20);
+    ctx.stroke();
+  } else if (variant === 2) {
+    ctx.strokeStyle = 'rgba(202, 232, 248, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(24, 17);
+    ctx.lineTo(35, 17);
+    ctx.stroke();
+  }
 
   ctx.restore();
   return { canvas, ax: cx, ay: cy };
 }
 
-function drawWallBase(ctx: CanvasRenderingContext2D, sx: number, sy: number, height: number) {
-  const hw = TILE_W / 2 * 0.96;
-  const hh = TILE_H / 2 * 0.96;
-
-  // Cara izquierda (base piedra + pared encalada oscura)
+function createWallSprite(height: number): Sprite {
+  const { canvas, ctx } = makeCanvas(72, 82);
+  const sx = 36;
+  const sy = 62;
+  const hw = (TILE_W / 2) * 0.96;
+  const hh = (TILE_H / 2) * 0.96;
   const stoneH = Math.min(12, height);
+
   ctx.beginPath();
   ctx.moveTo(sx - hw, sy);
   ctx.lineTo(sx, sy + hh);
   ctx.lineTo(sx, sy + hh - height);
   ctx.lineTo(sx - hw, sy - height);
   ctx.closePath();
-  ctx.fillStyle = '#4c4640';
+  ctx.fillStyle = '#4e4842';
   ctx.fill();
 
-  // Zócalo de piedra izquierdo
   ctx.beginPath();
   ctx.moveTo(sx - hw, sy);
   ctx.lineTo(sx, sy + hh);
   ctx.lineTo(sx, sy + hh - stoneH);
   ctx.lineTo(sx - hw, sy - stoneH);
   ctx.closePath();
-  ctx.fillStyle = '#383842';
+  ctx.fillStyle = '#3a3a45';
   ctx.fill();
 
-  // Cara derecha (sombra más profunda)
   ctx.beginPath();
   ctx.moveTo(sx + hw, sy);
   ctx.lineTo(sx, sy + hh);
   ctx.lineTo(sx, sy + hh - height);
   ctx.lineTo(sx + hw, sy - height);
   ctx.closePath();
-  ctx.fillStyle = '#3a3531';
+  ctx.fillStyle = '#3b3632';
   ctx.fill();
 
-  // Zócalo de piedra derecho
   ctx.beginPath();
   ctx.moveTo(sx + hw, sy);
   ctx.lineTo(sx, sy + hh);
   ctx.lineTo(sx, sy + hh - stoneH);
   ctx.lineTo(sx + hw, sy - stoneH);
   ctx.closePath();
-  ctx.fillStyle = '#2b2b33';
+  ctx.fillStyle = '#2d2d36';
   ctx.fill();
 
-  // Entramado de vigas de madera medieval si es muro alto
   if (height > 20) {
-    ctx.strokeStyle = '#261b13';
+    ctx.strokeStyle = '#241a12';
     ctx.lineWidth = 2.6;
     ctx.beginPath();
-    // Poste central y bordes
     ctx.moveTo(sx, sy + hh);
     ctx.lineTo(sx, sy + hh - height);
     ctx.moveTo(sx - hw + 2, sy - 1);
     ctx.lineTo(sx - hw + 2, sy - height);
     ctx.moveTo(sx + hw - 2, sy - 1);
     ctx.lineTo(sx + hw - 2, sy - height);
-    // Travesaños diagonales
     ctx.moveTo(sx - hw + 2, sy - stoneH);
     ctx.lineTo(sx, sy + hh - height + 3);
     ctx.moveTo(sx + hw - 2, sy - stoneH);
@@ -321,24 +311,90 @@ function drawWallBase(ctx: CanvasRenderingContext2D, sx: number, sy: number, hei
     ctx.stroke();
   }
 
-  // Cara superior (alero/cornisa)
+  // Cornisa superior con bisel claro para lectura nocturna
   ctx.beginPath();
   ctx.moveTo(sx, sy - hh - height);
   ctx.lineTo(sx + hw, sy - height);
   ctx.lineTo(sx, sy + hh - height);
   ctx.lineTo(sx - hw, sy - height);
   ctx.closePath();
-  ctx.fillStyle = '#62584d';
+  ctx.fillStyle = '#685e52';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(20, 16, 12, 0.55)';
-  ctx.lineWidth = 1;
+
+  ctx.strokeStyle = 'rgba(218, 206, 180, 0.34)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(sx - hw, sy - height);
+  ctx.lineTo(sx, sy - hh - height);
+  ctx.lineTo(sx + hw, sy - height);
   ctx.stroke();
+
+  return { canvas, ax: sx, ay: sy };
 }
 
-function createWallSprite(height: number): Sprite {
+function createWoodWallSprite(height: number): Sprite {
   const { canvas, ctx } = makeCanvas(72, 82);
-  drawWallBase(ctx, 36, 62, height);
-  return { canvas, ax: 36, ay: 62 };
+  const sx = 36;
+  const sy = 62;
+  const hw = (TILE_W / 2) * 0.92;
+  const hh = (TILE_H / 2) * 0.92;
+
+  ctx.beginPath();
+  ctx.moveTo(sx - hw, sy);
+  ctx.lineTo(sx, sy + hh);
+  ctx.lineTo(sx, sy + hh - height);
+  ctx.lineTo(sx - hw, sy - height);
+  ctx.closePath();
+  ctx.fillStyle = '#634328';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(sx + hw, sy);
+  ctx.lineTo(sx, sy + hh);
+  ctx.lineTo(sx, sy + hh - height);
+  ctx.lineTo(sx + hw, sy - height);
+  ctx.closePath();
+  ctx.fillStyle = '#4c321d';
+  ctx.fill();
+
+  // Postes verticales de empalizada
+  ctx.strokeStyle = 'rgba(24, 14, 8, 0.72)';
+  ctx.lineWidth = 1.4;
+  for (let i = 1; i <= 3; i++) {
+    const t = i / 4;
+    const lx = sx - hw * (1 - t);
+    const ly = sy + hh * t;
+    ctx.beginPath();
+    ctx.moveTo(lx, ly);
+    ctx.lineTo(lx, ly - height);
+    ctx.stroke();
+
+    const rx = sx + hw * t;
+    const ry = sy + hh * (1 - t);
+    ctx.beginPath();
+    ctx.moveTo(rx, ry);
+    ctx.lineTo(rx, ry - height);
+    ctx.stroke();
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - hh - height);
+  ctx.lineTo(sx + hw, sy - height);
+  ctx.lineTo(sx, sy + hh - height);
+  ctx.lineTo(sx - hw, sy - height);
+  ctx.closePath();
+  ctx.fillStyle = '#7a5534';
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(224, 198, 152, 0.36)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(sx - hw, sy - height);
+  ctx.lineTo(sx, sy - hh - height);
+  ctx.lineTo(sx + hw, sy - height);
+  ctx.stroke();
+
+  return { canvas, ax: sx, ay: sy };
 }
 
 function createDoorSprite(height: number, open: boolean): Sprite {
@@ -371,10 +427,9 @@ function createDoorSprite(height: number, open: boolean): Sprite {
     return { canvas, ax: sx, ay: sy };
   }
 
-  const hw = TILE_W / 2 * 0.86;
-  const hh = TILE_H / 2 * 0.86;
+  const hw = (TILE_W / 2) * 0.86;
+  const hh = (TILE_H / 2) * 0.86;
 
-  // Hoja izquierda y derecha en roble
   ctx.beginPath();
   ctx.moveTo(sx - hw, sy);
   ctx.lineTo(sx, sy + hh);
@@ -393,7 +448,6 @@ function createDoorSprite(height: number, open: boolean): Sprite {
   ctx.fillStyle = '#59391d';
   ctx.fill();
 
-  // Bandas de hierro forjado y argolla dorada
   if (height > 18) {
     ctx.strokeStyle = '#1e1f26';
     ctx.lineWidth = 2.2;
@@ -411,7 +465,6 @@ function createDoorSprite(height: number, open: boolean): Sprite {
     ctx.stroke();
   }
 
-  // Borde superior
   ctx.beginPath();
   ctx.moveTo(sx, sy - hh - height);
   ctx.lineTo(sx + hw, sy - height);
@@ -421,6 +474,14 @@ function createDoorSprite(height: number, open: boolean): Sprite {
   ctx.fillStyle = '#8b5e35';
   ctx.fill();
 
+  ctx.strokeStyle = 'rgba(232, 210, 168, 0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(sx - hw, sy - height);
+  ctx.lineTo(sx, sy - hh - height);
+  ctx.lineTo(sx + hw, sy - height);
+  ctx.stroke();
+
   return { canvas, ax: sx, ay: sy };
 }
 
@@ -429,19 +490,16 @@ function createPineTreeSprite(): Sprite {
   const sx = 38;
   const sy = 80;
 
-  // Sombra proyectada en el suelo
   ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
   ctx.beginPath();
   ctx.ellipse(sx + 3, sy + 2, 22, 10, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Tronco con corteza
   ctx.fillStyle = '#3f2919';
   ctx.fillRect(sx - 4.5, sy - 24, 9, 25);
   ctx.fillStyle = '#573923';
   ctx.fillRect(sx - 4.5, sy - 24, 3.5, 25);
 
-  // Tres niveles de ramas oscuras
   const layers = [
     { y: sy - 18, w: 25, h: 26, c1: '#152d1d', c2: '#1f422b' },
     { y: sy - 34, w: 21, h: 25, c1: '#183622', c2: '#254f33' },
@@ -458,7 +516,6 @@ function createPineTreeSprite(): Sprite {
     ctx.closePath();
     ctx.fill();
 
-    // Lado iluminado izquierdo
     ctx.fillStyle = l.c2;
     ctx.beginPath();
     ctx.moveTo(sx, l.y - l.h);
@@ -481,7 +538,6 @@ function createOakTreeSprite(): Sprite {
   ctx.ellipse(sx + 3, sy + 2, 24, 11, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Tronco nudoso con raíces
   ctx.fillStyle = '#47301e';
   ctx.beginPath();
   ctx.moveTo(sx - 6, sy + 2);
@@ -491,7 +547,6 @@ function createOakTreeSprite(): Sprite {
   ctx.closePath();
   ctx.fill();
 
-  // Copa frondosa por racimos
   const puffs = [
     { x: -11, y: -34, r: 14, c: '#1c3923' },
     { x: 11, y: -33, r: 13, c: '#152c1b' },
@@ -504,6 +559,55 @@ function createOakTreeSprite(): Sprite {
     ctx.beginPath();
     ctx.arc(sx + p.x, sy + p.y, p.r, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  return { canvas, ax: sx, ay: sy };
+}
+
+function createStumpSprite(withMushrooms: boolean): Sprite {
+  const { canvas, ctx } = makeCanvas(44, 34);
+  const sx = 22;
+  const sy = 22;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.34)';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy + 1, 11, 5.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Base de corteza
+  ctx.fillStyle = '#472f1d';
+  ctx.fillRect(sx - 7, sy - 7, 14, 8);
+  ctx.beginPath();
+  ctx.ellipse(sx, sy + 1, 7, 3.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Corte superior con anillos
+  ctx.fillStyle = '#8b6844';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy - 7, 7, 3.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#5e4328';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.ellipse(sx, sy - 7, 3.8, 1.8, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (withMushrooms) {
+    const shrooms = [
+      { x: sx - 5, y: sy - 2, r: 3.4 },
+      { x: sx + 4, y: sy - 5, r: 3.8 },
+      { x: sx + 1, y: sy + 1, r: 2.8 }
+    ];
+    for (const m of shrooms) {
+      ctx.fillStyle = '#b9d4dd';
+      ctx.fillRect(m.x - 1, m.y - 3, 2, 4);
+      ctx.fillStyle = '#9e7bff';
+      ctx.beginPath();
+      ctx.arc(m.x, m.y - 4, m.r, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#dff5ff';
+      ctx.fillRect(m.x - 1, m.y - 6, 1.6, 1.4);
+    }
   }
 
   return { canvas, ax: sx, ay: sy };
@@ -562,7 +666,6 @@ function createRockSprite(): Sprite {
   ctx.ellipse(sx + 1, sy + 1, 15, 7, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Roca facetada
   ctx.fillStyle = '#494c57';
   ctx.beginPath();
   ctx.moveTo(sx - 13, sy);
@@ -574,7 +677,6 @@ function createRockSprite(): Sprite {
   ctx.closePath();
   ctx.fill();
 
-  // Cara iluminada superior
   ctx.fillStyle = '#6f7484';
   ctx.beginPath();
   ctx.moveTo(sx - 8, sy - 13);
@@ -584,7 +686,6 @@ function createRockSprite(): Sprite {
   ctx.closePath();
   ctx.fill();
 
-  // Musgo en la base
   ctx.fillStyle = 'rgba(60, 104, 62, 0.65)';
   ctx.beginPath();
   ctx.ellipse(sx - 5, sy + 1, 4.5, 2.2, 0.2, 0, Math.PI * 2);
@@ -606,7 +707,6 @@ function createChestSprite(): Sprite {
   ctx.ellipse(sx, sy + 2, 18, 9, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Lado izquierdo
   ctx.beginPath();
   ctx.moveTo(sx - hw, sy);
   ctx.lineTo(sx, sy + hh);
@@ -616,7 +716,6 @@ function createChestSprite(): Sprite {
   ctx.fillStyle = '#6e4a22';
   ctx.fill();
 
-  // Lado derecho
   ctx.beginPath();
   ctx.moveTo(sx + hw, sy);
   ctx.lineTo(sx, sy + hh);
@@ -626,7 +725,6 @@ function createChestSprite(): Sprite {
   ctx.fillStyle = '#523516';
   ctx.fill();
 
-  // Tapa
   ctx.beginPath();
   ctx.moveTo(sx, sy - hh - h);
   ctx.lineTo(sx + hw, sy - h);
@@ -636,7 +734,6 @@ function createChestSprite(): Sprite {
   ctx.fillStyle = '#8b602f';
   ctx.fill();
 
-  // Herrajes de acero y cierre en oro pálido
   ctx.strokeStyle = '#1f212b';
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -652,6 +749,151 @@ function createChestSprite(): Sprite {
   return { canvas, ax: sx, ay: sy };
 }
 
+function createCampfireSprite(out: boolean): Sprite {
+  const { canvas, ctx } = makeCanvas(48, 36);
+  const sx = 24;
+  const sy = 22;
+
+  // Anillo de piedras
+  const stones = [
+    [-11, 0],
+    [-8, -5],
+    [0, -7],
+    [8, -5],
+    [11, 0],
+    [7, 5],
+    [0, 6],
+    [-7, 5]
+  ];
+  for (const [ox, oy] of stones) {
+    ctx.fillStyle = '#585c69';
+    ctx.beginPath();
+    ctx.ellipse(sx + ox, sy + oy, 3.6, 2.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Ceniza central
+  ctx.fillStyle = out ? '#5a5a64' : '#291c15';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy, 8, 4.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Leños cruzados
+  ctx.strokeStyle = out ? '#222126' : '#5e3c20';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(sx - 8, sy - 2);
+  ctx.lineTo(sx + 8, sy + 2);
+  ctx.moveTo(sx + 7, sy - 3);
+  ctx.lineTo(sx - 7, sy + 3);
+  ctx.stroke();
+
+  if (out) {
+    ctx.fillStyle = '#8b8d98';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy - 1, 4.5, 2.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return { canvas, ax: sx, ay: sy };
+}
+
+function createBrazierSprite(): Sprite {
+  const { canvas, ctx } = makeCanvas(48, 44);
+  const sx = 24;
+  const sy = 28;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy + 2, 13, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pedestal oscuro de piedra tallada
+  ctx.fillStyle = '#2d2d3a';
+  ctx.beginPath();
+  ctx.moveTo(sx - 8, sy + 1);
+  ctx.lineTo(sx - 5, sy - 11);
+  ctx.lineTo(sx + 5, sy - 11);
+  ctx.lineTo(sx + 8, sy + 1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cuenco con borde en oro pálido
+  ctx.fillStyle = '#1b1826';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy - 12, 11, 5.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#d6c292';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  return { canvas, ax: sx, ay: sy };
+}
+
+function createStakesSprite(): Sprite {
+  const { canvas, ctx } = makeCanvas(52, 40);
+  const sx = 26;
+  const sy = 26;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy + 1, 15, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const spikes = [
+    [-10, 1, -15, -13],
+    [-3, 3, -5, -14],
+    [4, 2, 8, -14],
+    [10, 0, 15, -12],
+    [0, -2, 0, -16]
+  ];
+  for (const [x1, y1, x2, y2] of spikes) {
+    ctx.strokeStyle = '#6b4929';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sx + x1, sy + y1);
+    ctx.lineTo(sx + x2, sy + y2);
+    ctx.stroke();
+
+    // Punta afilada clara
+    ctx.fillStyle = '#cfb388';
+    ctx.beginPath();
+    ctx.arc(sx + x2, sy + y2, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return { canvas, ax: sx, ay: sy };
+}
+
+function createGroundPileSprite(): Sprite {
+  const { canvas, ctx } = makeCanvas(36, 26);
+  const sx = 18;
+  const sy = 15;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.34)';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy + 2, 11, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Atado de troncos / materiales con brillo dorado discreto
+  ctx.fillStyle = '#6f4b2a';
+  ctx.fillRect(sx - 8, sy - 3, 14, 4.5);
+  ctx.fillStyle = '#865c35';
+  ctx.fillRect(sx - 6, sy - 6, 13, 4);
+  ctx.fillStyle = '#737786';
+  ctx.beginPath();
+  ctx.arc(sx + 6, sy, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pequeño destello para que el jugador note botín en el suelo
+  ctx.fillStyle = '#f2dfab';
+  ctx.fillRect(sx - 1, sy - 5, 2, 2);
+
+  return { canvas, ax: sx, ay: sy };
+}
+
 let cachedAtlas: SpriteAtlas | null = null;
 
 export function getSpriteAtlas(): SpriteAtlas {
@@ -661,18 +903,32 @@ export function getSpriteAtlas(): SpriteAtlas {
     dirt: [createDirtTile(0), createDirtTile(1)],
     woodFloor: createWoodFloorTile(),
     stoneFloor: createStoneFloorTile(),
-    water: [createWaterTile(0), createWaterTile(1)],
+    water: [
+      createWaterTile(0),
+      createWaterTile(1),
+      createWaterTile(2),
+      createWaterTile(3)
+    ],
     wallTall: createWallSprite(44),
     wallCut: createWallSprite(12),
+    woodWallTall: createWoodWallSprite(40),
+    woodWallCut: createWoodWallSprite(12),
     doorClosed: createDoorSprite(40, false),
     doorCut: createDoorSprite(12, false),
     doorOpen: createDoorSprite(38, true),
     treePine: createPineTreeSprite(),
     treeOak: createOakTreeSprite(),
+    stumpEmpty: createStumpSprite(false),
+    stumpMushrooms: createStumpSprite(true),
     bushEmpty: createBushSprite(false),
     bushBerries: createBushSprite(true),
     rock: createRockSprite(),
-    chest: createChestSprite()
+    chest: createChestSprite(),
+    campfireBase: createCampfireSprite(false),
+    campfireOut: createCampfireSprite(true),
+    brazierBase: createBrazierSprite(),
+    stakes: createStakesSprite(),
+    groundPile: createGroundPileSprite()
   };
   return cachedAtlas;
 }
