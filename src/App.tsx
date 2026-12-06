@@ -11,15 +11,23 @@ import type {
 import { computeVisibility, normalizeAngle, screenDeltaToWorld } from './engine/vision';
 import { WorldManager, worldToChunk } from './engine/world';
 import { EntityManager } from './engine/entities';
+import {
+  canCraftRecipe,
+  consumeMaterials,
+  countAvailableItem,
+  findPlacementTile,
+  ITEM_TEMPLATES,
+  RECIPES
+} from './engine/crafting';
 import { renderGame } from './engine/renderer';
-import { HudOverlay } from './ui/HudOverlay';
+import { HudOverlay, type RecipeViewState } from './ui/HudOverlay';
 
-const SNAPSHOT_KEY = 'emsh_v01_snapshot';
+const SNAPSHOT_KEY = 'emsh_v04_snapshot';
 
 function createInitialSnapshot(): WorldSnapshot {
   return {
     day: 1,
-    minutesOfDay: 19 * 60 + 30, // 19:30 (ocaso para lucir el farol enseguida)
+    minutesOfDay: 19 * 60 + 30,
     totalMinutes: 19 * 60 + 30,
     player: {
       x: 7.5,
@@ -31,6 +39,7 @@ function createInitialSnapshot(): WorldSnapshot {
       hunger: 18,
       energy: 92,
       magic: 5,
+      nightVisionUntilMin: 0,
       maxWeight: 8,
       inventory: [
         { id: 'waterskin', name: 'Cantimplora de cuero', weight: 0.7, kind: 'misc', qty: 1 },
@@ -69,7 +78,8 @@ function loadSnapshot(): WorldSnapshot {
           ...fallback.player,
           ...(parsed.player ?? {}),
           health: parsed.player?.health ?? 100,
-          lanternOn: parsed.player?.lanternOn ?? true
+          lanternOn: parsed.player?.lanternOn ?? true,
+          nightVisionUntilMin: parsed.player?.nightVisionUntilMin ?? 0
         }
       };
     }
@@ -83,12 +93,12 @@ function calcWeight(items: Item[]): number {
   return items.reduce((sum, it) => sum + it.weight * it.qty, 0);
 }
 
-function addItemToList(list: Item[], incoming: Item): Item[] {
+function addItemToList(list: Item[], incoming: Item, qty = 1): Item[] {
   const idx = list.findIndex((i) => i.id === incoming.id);
   if (idx >= 0) {
-    return list.map((it, i) => (i === idx ? { ...it, qty: it.qty + 1 } : it));
+    return list.map((it, i) => (i === idx ? { ...it, qty: it.qty + qty } : it));
   }
-  return [...list, { ...incoming, qty: 1 }];
+  return [...list, { ...incoming, qty }];
 }
 
 function removeOneFromList(list: Item[], id: string): { next: Item[]; removed: Item | null } {
@@ -131,10 +141,12 @@ export default function App() {
   const [fps, setFps] = useState(0);
   const [nearbyAction, setNearbyAction] = useState<NearbyAction | null>(null);
   const [hostileNear, setHostileNear] = useState(false);
-  const [modalMode, setModalMode] = useState<'none' | 'inventory' | 'chest' | 'dialogue'>('none');
+  const [modalMode, setModalMode] = useState<'none' | 'inventory' | 'chest' | 'dialogue' | 'craft'>(
+    'none'
+  );
   const [dialogueState, setDialogueState] = useState({ speaker: '', text: '' });
   const [statusMessage, setStatusMessage] = useState<string | null>(
-    'Prueba el Farol de noche o explora los nuevos lagos'
+    'Tala madera, pica piedra o abre Oficios y Trazos'
   );
 
   const modalModeRef = useRef(modalMode);
@@ -144,12 +156,34 @@ export default function App() {
     setStatusMessage(msg);
     window.setTimeout(() => {
       setStatusMessage((curr) => (curr === msg ? null : curr));
-    }, 3000);
+    }, 3200);
   };
 
-  const emitNoise = (x: number, y: number, maxRadius: number, alpha: number) => {
-    ripplesRef.current.push({ x, y, radius: 0.18, maxRadius, alpha });
-    entitiesRef.current.notifyNoise(x, y, maxRadius);
+  // Emite ondas acústicas (anuladas automáticamente dentro de un Edicto de Silencio)
+  const emitNoise = (x: number, y: number, maxRadius: number, alpha: number, forceColor?: string) => {
+    if (worldRef.current.isSilencedAt(x, y) && !forceColor) {
+      ripplesRef.current.push({
+        x,
+        y,
+        radius: 0.14,
+        maxRadius: 0.85,
+        alpha: 0.36,
+        color: '132, 189, 223'
+      });
+      return;
+    }
+
+    ripplesRef.current.push({
+      x,
+      y,
+      radius: 0.18,
+      maxRadius,
+      alpha,
+      color: forceColor
+    });
+    if (!forceColor) {
+      entitiesRef.current.notifyNoise(x, y, maxRadius);
+    }
   };
 
   const persistAll = () => {
@@ -161,7 +195,25 @@ export default function App() {
     worldRef.current.saveAllActive(stateRef.current.totalMinutes);
   };
 
-  // Detecta aldeanos y objetos en las 8 direcciones (cardinales + diagonales)
+  const findAdjacentClosedDoor = (player: PlayerState): { tx: number; ty: number } | null => {
+    const world = worldRef.current;
+    const ptx = Math.floor(player.x);
+    const pty = Math.floor(player.y);
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        const tx = ptx + ox;
+        const ty = pty + oy;
+        const t = world.getTileIfLoaded(tx, ty);
+        if (t?.obj === 'door_closed' && (t.barricade ?? 0) < 3) {
+          if (Math.hypot(tx + 0.5 - player.x, ty + 0.5 - player.y) <= 1.85) {
+            return { tx, ty };
+          }
+        }
+      }
+    }
+    return null;
+  };
+
   const findNearbyAction = (player: PlayerState): NearbyAction | null => {
     for (const e of entitiesRef.current.entities) {
       if (e.kind === 'villager') {
@@ -195,22 +247,54 @@ export default function App() {
         if (!tile) continue;
 
         let candidate: NearbyAction | null = null;
-        if (tile.obj === 'door_closed') {
-          candidate = { tx, ty, type: 'door', label: 'Abrir puerta' };
+        let priorityBias = 0;
+
+        if (tile.groundItems && tile.groundItems.length > 0) {
+          const first = tile.groundItems[0];
+          candidate = { tx, ty, type: 'pickup', label: `Recoger: ${first.name.split(' ')[0]}` };
+          priorityBias = -0.35;
+        } else if (tile.obj === 'door_closed') {
+          if ((tile.barricade ?? 0) > 0) {
+            candidate = {
+              tx,
+              ty,
+              type: 'unbarricade',
+              label: `Quitar traba (${tile.barricade})`
+            };
+          } else {
+            candidate = { tx, ty, type: 'door', label: 'Abrir puerta' };
+          }
+          priorityBias = -0.3;
         } else if (tile.obj === 'door_open') {
           candidate = { tx, ty, type: 'door', label: 'Cerrar puerta' };
+          priorityBias = -0.25;
         } else if (tile.obj === 'chest') {
           candidate = { tx, ty, type: 'chest', label: 'Abrir arcón' };
+          priorityBias = -0.3;
+        } else if (tile.obj === 'campfire_out') {
+          candidate = { tx, ty, type: 'ash', label: 'Recoger ceniza' };
+          priorityBias = -0.25;
         } else if (tile.obj === 'bush' && tile.hasBerries) {
           candidate = { tx, ty, type: 'bush', label: 'Recolectar bayas' };
+          priorityBias = -0.2;
+        } else if (tile.obj === 'stump' && tile.hasMushrooms) {
+          candidate = { tx, ty, type: 'stump', label: 'Cosechar hongos' };
+          priorityBias = -0.2;
         } else if (tile.obj === 'rift') {
-          candidate = { tx, ty, type: 'rift', label: 'Sondear grieta' };
+          candidate = { tx, ty, type: 'rift', label: 'Extraer esquirla' };
+          priorityBias = -0.15;
+        } else if (tile.obj === 'tree') {
+          candidate = { tx, ty, type: 'tree', label: 'Talar árbol' };
+          priorityBias = 0.25;
+        } else if (tile.obj === 'rock') {
+          candidate = { tx, ty, type: 'rock', label: 'Picar roca' };
+          priorityBias = 0.25;
         }
 
         if (candidate) {
           const distToPlayer = Math.hypot(tx + 0.5 - player.x, ty + 0.5 - player.y);
           const distToLook = Math.hypot(tx + 0.5 - lookX, ty + 0.5 - lookY);
-          const score = distToPlayer + distToLook * 0.45;
+          const score = distToPlayer + distToLook * 0.45 + priorityBias;
           if (distToPlayer <= 1.85 && score < bestScore) {
             bestScore = score;
             best = candidate;
@@ -227,8 +311,9 @@ export default function App() {
     if (p.health <= 0 || attackCooldownRef.current > 0) return;
     attackCooldownRef.current = 0.55;
 
+    const hasAxe = p.inventory.some((i) => i.id === 'stone_axe');
     const hasKnife = p.inventory.some((i) => i.id === 'knife');
-    const damage = hasKnife ? 26 : 12;
+    const damage = hasAxe ? 34 : hasKnife ? 26 : 12;
 
     const target = entitiesRef.current.findClosestHostile(p.x, p.y, 2.2);
     if (target) {
@@ -242,7 +327,7 @@ export default function App() {
       angle: p.lookAngle,
       life: 0.22,
       maxLife: 0.22,
-      color: hasKnife ? '#f5ebd0' : '#b8c4d4'
+      color: hasAxe ? '#f2cf8d' : hasKnife ? '#f5ebd0' : '#b8c4d4'
     });
     emitNoise(p.x, p.y, 2.8, 0.55);
 
@@ -260,10 +345,7 @@ export default function App() {
         if (killed) {
           if (killed.kind === 'stalker') {
             p.inventory = addItemToList(p.inventory, {
-              id: 'eclipse_shard',
-              name: 'Esquirla del Eclipse',
-              weight: 0.3,
-              kind: 'misc',
+              ...ITEM_TEMPLATES.eclipse_shard,
               qty: 1
             });
             notify(`Abatiste a ${killed.name} (+Esquirla del Eclipse)`);
@@ -287,13 +369,127 @@ export default function App() {
     }
 
     if (!hitSomething) {
-      notify(hasKnife ? 'Tajo al aire' : 'Golpe fallido');
+      notify(hasAxe || hasKnife ? 'Tajo al aire' : 'Golpe fallido');
     }
     setHudTick((t) => t + 1);
   };
 
+  const handleBarricadeDoor = () => {
+    const p = stateRef.current.player;
+    const world = worldRef.current;
+    const doorPos = findAdjacentClosedDoor(p);
+    if (!doorPos) return;
+    if (countAvailableItem(p, world, 'wood_log') < 1) {
+      notify('Necesitas 1 Tronco (en mochila o en el suelo) para atrancar');
+      return;
+    }
+
+    const tile = world.getTileIfLoaded(doorPos.tx, doorPos.ty);
+    if (!tile) return;
+    consumeMaterials([{ itemId: 'wood_log', qty: 1 }], p, world);
+    tile.barricade = (tile.barricade ?? 0) + 1;
+    world.markDirty(doorPos.tx, doorPos.ty);
+    emitNoise(doorPos.tx + 0.5, doorPos.ty + 0.5, 5.4, 0.78);
+    notify(`Puerta atrancada (${tile.barricade}/3 trabas)`);
+    persistAll();
+    setHudTick((t) => t + 1);
+  };
+
+  const handleExecuteRecipe = (recipeId: string) => {
+    const recipe = RECIPES.find((r) => r.id === recipeId);
+    if (!recipe) return;
+    const snap = stateRef.current;
+    const p = snap.player;
+    const world = worldRef.current;
+    const nearCampfire = world.hasLitCampfireNear(p.x, p.y);
+
+    if (!canCraftRecipe(recipe, p, world, nearCampfire)) {
+      notify('Faltan materiales o una hoguera cercana');
+      return;
+    }
+
+    if (recipe.outputItem) {
+      consumeMaterials(recipe.ingredients, p, world);
+      p.inventory = addItemToList(p.inventory, { ...recipe.outputItem, qty: 1 });
+      notify(`Fabricaste: ${recipe.name}`);
+      persistAll();
+      setHudTick((t) => t + 1);
+      return;
+    }
+
+    if (recipe.buildObj) {
+      const spot = findPlacementTile(p, world, false);
+      if (!spot) {
+        notify('Acércate a una casilla libre para colocar esta estructura');
+        return;
+      }
+      const tile = world.getTileIfLoaded(spot.tx, spot.ty);
+      if (!tile) return;
+
+      consumeMaterials(recipe.ingredients, p, world);
+      tile.obj = recipe.buildObj;
+      tile.hasMushrooms = undefined;
+      if (recipe.buildObj === 'campfire') {
+        tile.burnUntilMin = snap.totalMinutes + 360;
+      } else if (recipe.buildObj === 'brazier') {
+        tile.burnUntilMin = snap.totalMinutes + 720;
+      } else if (recipe.buildObj === 'chest') {
+        tile.items = [];
+      } else if (recipe.buildObj === 'wall' || recipe.buildObj === 'wood_wall') {
+        tile.hp = 6;
+      } else if (recipe.buildObj === 'door_closed') {
+        tile.hp = 4;
+        tile.barricade = 0;
+      }
+
+      world.markDirty(spot.tx, spot.ty);
+      lastVisRef.current.force = true;
+      emitNoise(spot.tx + 0.5, spot.ty + 0.5, 4.8, 0.72);
+      notify(`Colocaste: ${recipe.name}`);
+      setModalMode('none');
+      persistAll();
+      setHudTick((t) => t + 1);
+      return;
+    }
+
+    if (recipe.edictType) {
+      const spot = findPlacementTile(p, world, true);
+      if (!spot) {
+        notify('Esta casilla ya tiene un Edicto o no es tierra firme');
+        return;
+      }
+      const tile = world.getTileIfLoaded(spot.tx, spot.ty);
+      if (!tile) return;
+
+      consumeMaterials(recipe.ingredients, p, world);
+      tile.edict = recipe.edictType;
+      if (recipe.edictType === 'silence') {
+        tile.edictUntilMin = snap.totalMinutes + 1440;
+      } else if (recipe.edictType === 'repel') {
+        tile.edictUntilMin = snap.totalMinutes + 720;
+      } else {
+        tile.edictUntilMin = undefined;
+      }
+
+      world.markDirty(spot.tx, spot.ty);
+      emitNoise(
+        spot.tx + 0.5,
+        spot.ty + 0.5,
+        2.2,
+        0.75,
+        recipe.edictType === 'silence' ? '132, 189, 223' : '226, 174, 255'
+      );
+      notify(`Trazaste: ${recipe.name}`);
+      setModalMode('none');
+      persistAll();
+      setHudTick((t) => t + 1);
+    }
+  };
+
   const handleTriggerAction = () => {
-    const action = findNearbyAction(stateRef.current.player);
+    const snap = stateRef.current;
+    const p = snap.player;
+    const action = findNearbyAction(p);
     if (!action) return;
 
     if (action.type === 'talk' && action.entityId) {
@@ -302,7 +498,7 @@ export default function App() {
       let text = npc.dialogue ?? 'Los caminos están silenciosos.';
       if (!npc.gaveGift) {
         npc.gaveGift = true;
-        stateRef.current.player.inventory = addItemToList(stateRef.current.player.inventory, {
+        p.inventory = addItemToList(p.inventory, {
           id: 'bandage_linen',
           name: 'Vendaje de lino',
           weight: 0.2,
@@ -310,7 +506,7 @@ export default function App() {
           healthRestore: 32,
           qty: 1
         });
-        text += ' Toma este vendaje de lino; en la cabaña encontrarás un cuchillo viejo dentro del arcón.';
+        text += ' Toma este vendaje de lino; en la cabaña encontrarás ceniza, salvia y un cuchillo.';
         persistAll();
       }
       setDialogueState({ speaker: npc.name, text });
@@ -322,7 +518,26 @@ export default function App() {
     const tile = world.getTileIfLoaded(action.tx, action.ty);
     if (!tile) return;
 
-    if (action.type === 'door') {
+    if (action.type === 'pickup' && tile.groundItems && tile.groundItems.length > 0) {
+      const first = tile.groundItems[0];
+      p.inventory = addItemToList(p.inventory, { ...first, qty: 1 }, 1);
+      if (first.qty > 1) {
+        first.qty -= 1;
+      } else {
+        tile.groundItems.shift();
+        if (tile.groundItems.length === 0) tile.groundItems = undefined;
+      }
+      world.markDirty(action.tx, action.ty);
+      notify(`Recogiste ${first.name}`);
+      persistAll();
+    } else if (action.type === 'unbarricade') {
+      tile.barricade = Math.max(0, (tile.barricade ?? 1) - 1);
+      world.dropGroundItem(Math.floor(p.x), Math.floor(p.y), { ...ITEM_TEMPLATES.wood_log, qty: 1 });
+      world.markDirty(action.tx, action.ty);
+      emitNoise(action.tx + 0.5, action.ty + 0.5, 4.0, 0.65);
+      notify('Retiraste una traba (1 Tronco al suelo)');
+      persistAll();
+    } else if (action.type === 'door') {
       tile.obj = tile.obj === 'door_closed' ? 'door_open' : 'door_closed';
       world.markDirty(action.tx, action.ty);
       lastVisRef.current.force = true;
@@ -335,7 +550,7 @@ export default function App() {
     } else if (action.type === 'bush' && tile.hasBerries) {
       tile.hasBerries = false;
       world.markDirty(action.tx, action.ty);
-      stateRef.current.player.inventory = addItemToList(stateRef.current.player.inventory, {
+      p.inventory = addItemToList(p.inventory, {
         id: 'berries_start',
         name: 'Bayas silvestres',
         weight: 0.2,
@@ -345,9 +560,91 @@ export default function App() {
       });
       notify('Recolectaste bayas silvestres');
       persistAll();
+    } else if (action.type === 'stump' && tile.hasMushrooms) {
+      tile.hasMushrooms = false;
+      world.markDirty(action.tx, action.ty);
+      p.inventory = addItemToList(p.inventory, { ...ITEM_TEMPLATES.livid_shroom, qty: 1 });
+      notify('Cosechaste Hongo lívido (+visión nocturna, +Eclipse)');
+      persistAll();
+    } else if (action.type === 'ash' && tile.obj === 'campfire_out') {
+      tile.obj = 'none';
+      world.markDirty(action.tx, action.ty);
+      p.inventory = addItemToList(p.inventory, { ...ITEM_TEMPLATES.ash, qty: 2 }, 2);
+      notify('Recogiste 2 de Ceniza fina');
+      persistAll();
+    } else if (action.type === 'tree') {
+      if (p.energy < 6) {
+        notify('Estás demasiado agotado para talar');
+        return;
+      }
+      const hasAxe = p.inventory.some((i) => i.id === 'stone_axe');
+      const power = hasAxe ? 2 : 1;
+      p.energy = Math.max(0, p.energy - 6);
+      tile.hp = (tile.hp ?? 3) - power;
+      attackArcsRef.current.push({
+        x: p.x,
+        y: p.y,
+        angle: Math.atan2(action.ty + 0.5 - p.y, action.tx + 0.5 - p.x),
+        life: 0.2,
+        maxLife: 0.2,
+        color: '#e5cf9c'
+      });
+      emitNoise(action.tx + 0.5, action.ty + 0.5, 6.8, 0.85);
+
+      if (tile.hp <= 0) {
+        tile.obj = 'stump';
+        tile.hp = undefined;
+        world.dropGroundItem(action.tx, action.ty, { ...ITEM_TEMPLATES.wood_log, qty: 2 });
+        lastVisRef.current.force = true;
+        notify('Árbol derribado: 2 Troncos en el suelo');
+      } else {
+        notify(`Golpeas el tronco (${tile.hp} golpes restantes)`);
+      }
+      world.markDirty(action.tx, action.ty);
+      persistAll();
+    } else if (action.type === 'rock') {
+      if (p.energy < 7) {
+        notify('Estás demasiado agotado para picar');
+        return;
+      }
+      const hasAxe = p.inventory.some((i) => i.id === 'stone_axe');
+      const power = hasAxe ? 2 : 1;
+      p.energy = Math.max(0, p.energy - 7);
+      tile.hp = (tile.hp ?? 3) - power;
+      attackArcsRef.current.push({
+        x: p.x,
+        y: p.y,
+        angle: Math.atan2(action.ty + 0.5 - p.y, action.tx + 0.5 - p.x),
+        life: 0.2,
+        maxLife: 0.2,
+        color: '#c9d2e0'
+      });
+      emitNoise(action.tx + 0.5, action.ty + 0.5, 7.4, 0.88);
+
+      if (tile.hp <= 0) {
+        tile.obj = 'none';
+        tile.hp = undefined;
+        world.dropGroundItem(action.tx, action.ty, { ...ITEM_TEMPLATES.stone_chunk, qty: 2 });
+        notify('Roca fracturada: 2 Piedras en el suelo');
+      } else {
+        notify(`Picas la piedra (${tile.hp} golpes restantes)`);
+      }
+      world.markDirty(action.tx, action.ty);
+      persistAll();
     } else if (action.type === 'rift') {
-      stateRef.current.player.magic = Math.min(100, stateRef.current.player.magic + 15);
-      notify('La fisura resuena con un pulso frío del antiguo imperio');
+      const ready = snap.totalMinutes >= (tile.riftCooldownUntilMin ?? 0);
+      if (ready) {
+        tile.riftCooldownUntilMin = snap.totalMinutes + 720;
+        world.markDirty(action.tx, action.ty);
+        p.magic = Math.min(100, p.magic + 26);
+        p.inventory = addItemToList(p.inventory, { ...ITEM_TEMPLATES.eclipse_shard, qty: 1 });
+        emitNoise(action.tx + 0.5, action.ty + 0.5, 4.5, 0.8, '192, 108, 255');
+        notify('Arrancaste una Esquirla del Eclipse (+26 saturación)');
+        persistAll();
+      } else {
+        p.magic = Math.min(100, p.magic + 10);
+        notify('La fisura ya fue drenada; tardará horas en condensarse');
+      }
     }
 
     setHudTick((t) => t + 1);
@@ -377,6 +674,9 @@ export default function App() {
         stateRef.current.player.lanternOn = !stateRef.current.player.lanternOn;
         setHudTick((t) => t + 1);
       }
+      if (k === 'c') {
+        setModalMode((m) => (m === 'craft' ? 'none' : 'craft'));
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => keysRef.current.delete(e.key.toLowerCase());
     window.addEventListener('keydown', onKeyDown);
@@ -403,6 +703,7 @@ export default function App() {
     const loop = (now: number) => {
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
+      const timeSec = now / 1000;
 
       frames++;
       if (now - fpsTimer >= 1000) {
@@ -510,18 +811,47 @@ export default function App() {
           p.health = Math.max(0, p.health - dt * 2.5);
         }
 
-        entMgr.update(dt, world, p, (dmg, sourceName) => {
-          p.health = Math.max(0, p.health - dmg);
-          attackArcsRef.current.push({
-            x: p.x,
-            y: p.y,
-            angle: p.lookAngle + Math.PI,
-            life: 0.25,
-            maxLife: 0.25,
-            color: '#c9385b'
-          });
-          notify(`${sourceName} te hirió (-${dmg} salud)`);
-          setHudTick((t) => t + 1);
+        entMgr.update(dt, timeSec, world, p, {
+          onPlayerHit: (dmg, sourceName) => {
+            p.health = Math.max(0, p.health - dmg);
+            attackArcsRef.current.push({
+              x: p.x,
+              y: p.y,
+              angle: p.lookAngle + Math.PI,
+              life: 0.25,
+              maxLife: 0.25,
+              color: '#c9385b'
+            });
+            notify(`${sourceName} te hirió (-${dmg} salud)`);
+            setHudTick((t) => t + 1);
+          },
+          onWatcherTriggered: (tx, ty, entity) => {
+            emitNoise(tx + 0.5, ty + 0.5, 4.6, 0.9, '246, 212, 134');
+            notify(`Edicto de Vigía roto: ${entity.name} revelado`);
+          },
+          onBarricadeHit: (tx, ty, remaining) => {
+            emitNoise(tx + 0.5, ty + 0.5, 3.6, 0.8, '214, 152, 92');
+            notify(
+              remaining > 0
+                ? `Golpean tu puerta atrancada (${remaining} trabas)`
+                : 'Rompieron las trabas de la puerta'
+            );
+          },
+          onEntityKilledByHazard: (entity) => {
+            const loot =
+              entity.kind === 'stalker'
+                ? { ...ITEM_TEMPLATES.eclipse_shard, qty: 1 }
+                : {
+                    id: 'bandage_linen',
+                    name: 'Vendaje de lino',
+                    weight: 0.2,
+                    kind: 'herb' as const,
+                    healthRestore: 32,
+                    qty: 1
+                  };
+            world.dropGroundItem(Math.floor(entity.x), Math.floor(entity.y), loot);
+            notify(`${entity.name} cayó ante tus defensas`);
+          }
         });
 
         for (let i = ripplesRef.current.length - 1; i >= 0; i--) {
@@ -565,13 +895,14 @@ export default function App() {
         ripplesRef.current,
         attackArcsRef.current,
         snap.minutesOfDay,
-        now / 1000
+        snap.totalMinutes,
+        timeSec
       );
 
-      // Refresco de HUD optimizado (~2.5 veces por segundo para mantener 60 FPS en móvil)
       hudAccum += dt;
       if (hudAccum >= 0.4) {
         hudAccum = 0;
+        world.tickActiveWorld(snap.totalMinutes);
         setNearbyAction(findNearbyAction(p));
         setHostileNear(entMgr.findClosestHostile(p.x, p.y, 2.8) !== null);
         setHudTick((t) => t + 1);
@@ -626,25 +957,35 @@ export default function App() {
   };
 
   const handleUseItem = (itemId: string) => {
-    const p = stateRef.current.player;
+    const snap = stateRef.current;
+    const p = snap.player;
     const { next, removed } = removeOneFromList(p.inventory, itemId);
     if (!removed) return;
     p.inventory = next;
     if (removed.healthRestore) p.health = Math.min(100, p.health + removed.healthRestore);
     if (removed.hungerRestore) p.hunger = Math.max(0, p.hunger - removed.hungerRestore);
     if (removed.magicRestore) p.magic = Math.max(0, p.magic - removed.magicRestore);
+    if (removed.magicAdd) p.magic = Math.min(100, p.magic + removed.magicAdd);
     if (removed.energyRestore) p.energy = Math.min(100, p.energy + removed.energyRestore);
+    if (removed.nightVisionMin) {
+      p.nightVisionUntilMin = Math.max(
+        p.nightVisionUntilMin,
+        snap.totalMinutes + removed.nightVisionMin
+      );
+    }
     notify(`Usaste ${removed.name}`);
     persistAll();
     setHudTick((t) => t + 1);
   };
 
+  // Soltar un objeto lo deja físicamente en la casilla bajo tus pies
   const handleDropItem = (itemId: string) => {
     const p = stateRef.current.player;
     const { next, removed } = removeOneFromList(p.inventory, itemId);
     if (!removed) return;
     p.inventory = next;
-    notify(`Descartaste ${removed.name}`);
+    worldRef.current.dropGroundItem(Math.floor(p.x), Math.floor(p.y), { ...removed, qty: 1 });
+    notify(`Dejaste ${removed.name} en el suelo`);
     persistAll();
     setHudTick((t) => t + 1);
   };
@@ -684,17 +1025,19 @@ export default function App() {
       notify('No puedes descansar con una amenaza acechando cerca');
       return;
     }
+    const nearFire = worldRef.current.hasLitCampfireNear(snap.player.x, snap.player.y);
     snap.totalMinutes += 120;
     snap.minutesOfDay += 120;
     if (snap.minutesOfDay >= 1440) {
       snap.minutesOfDay -= 1440;
       snap.day += 1;
     }
-    snap.player.energy = Math.min(100, snap.player.energy + 35);
+    snap.player.energy = Math.min(100, snap.player.energy + (nearFire ? 50 : 35));
     snap.player.hunger = Math.min(100, snap.player.hunger + 10);
     snap.player.magic = Math.max(0, snap.player.magic - 10);
-    snap.player.health = Math.min(100, snap.player.health + 8);
-    notify('Descansaste 2 horas');
+    snap.player.health = Math.min(100, snap.player.health + (nearFire ? 16 : 8));
+    worldRef.current.tickActiveWorld(snap.totalMinutes);
+    notify(nearFire ? 'Descansaste 2h junto al calor de la hoguera' : 'Descansaste 2 horas');
     persistAll();
     setHudTick((t) => t + 1);
   };
@@ -729,8 +1072,30 @@ export default function App() {
 
   void hudTick;
   const snap = stateRef.current;
-  const chunkCoord = worldToChunk(snap.player.x, snap.player.y);
+  const p = snap.player;
+  const world = worldRef.current;
+  const chunkCoord = worldToChunk(p.x, p.y);
   const activeChestItems = modalMode === 'chest' ? (getActiveChestTile()?.items ?? []) : [];
+  const nearCampfire = world.hasLitCampfireNear(p.x, p.y);
+  const isSilenced = world.isSilencedAt(p.x, p.y);
+  const nightVisionActive = p.nightVisionUntilMin > snap.totalMinutes;
+  const canBarricadeDoor =
+    modalMode === 'none' &&
+    findAdjacentClosedDoor(p) !== null &&
+    countAvailableItem(p, world, 'wood_log') >= 1;
+
+  const recipeStates: RecipeViewState[] =
+    modalMode === 'craft'
+      ? RECIPES.map((recipe) => ({
+          recipe,
+          canCraft: canCraftRecipe(recipe, p, world, nearCampfire),
+          ingredients: recipe.ingredients.map((ing) => ({
+            label: ing.label,
+            have: countAvailableItem(p, world, ing.itemId),
+            need: ing.qty
+          }))
+        }))
+      : [];
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
@@ -747,33 +1112,41 @@ export default function App() {
         minutesOfDay={snap.minutesOfDay}
         fps={fps}
         chunkCoord={{ cx: chunkCoord.cx, cy: chunkCoord.cy }}
-        loadedChunks={worldRef.current.getLoadedChunkCount()}
-        player={snap.player}
-        currentWeight={calcWeight(snap.player.inventory)}
+        loadedChunks={world.getLoadedChunkCount()}
+        player={p}
+        currentWeight={calcWeight(p.inventory)}
         nearbyAction={nearbyAction}
         hostileNear={hostileNear}
+        canBarricadeDoor={canBarricadeDoor}
+        nearCampfire={nearCampfire}
+        isSilenced={isSilenced}
+        nightVisionActive={nightVisionActive}
         statusMessage={statusMessage}
         modalMode={modalMode}
         dialogueSpeaker={dialogueState.speaker}
         dialogueText={dialogueState.text}
         chestItems={activeChestItems}
+        recipeStates={recipeStates}
         onJoystickChange={(dx, dy) => {
           joyRef.current = { dx, dy };
         }}
         onTriggerAction={handleTriggerAction}
         onAttack={handleAttack}
+        onBarricadeDoor={handleBarricadeDoor}
         onToggleSneak={() => {
-          snap.player.sneaking = !snap.player.sneaking;
+          p.sneaking = !p.sneaking;
           setHudTick((t) => t + 1);
         }}
         onToggleLantern={() => {
-          snap.player.lanternOn = !snap.player.lanternOn;
-          notify(snap.player.lanternOn ? 'Farol encendido' : 'Farol apagado (oculto en la sombra)');
+          p.lanternOn = !p.lanternOn;
+          notify(p.lanternOn ? 'Farol encendido' : 'Farol apagado (oculto en la sombra)');
           persistAll();
           setHudTick((t) => t + 1);
         }}
         onRest={handleRest}
         onOpenInventory={() => setModalMode('inventory')}
+        onOpenCraft={() => setModalMode('craft')}
+        onExecuteRecipe={handleExecuteRecipe}
         onCloseModal={() => setModalMode('none')}
         onUseItem={handleUseItem}
         onDropItem={handleDropItem}
