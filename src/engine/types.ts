@@ -121,6 +121,7 @@ export interface NearbyAction {
   tx: number;
   ty: number;
   type:
+    | 'attack'
     | 'door'
     | 'chest'
     | 'bush'
