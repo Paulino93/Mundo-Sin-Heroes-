@@ -11,6 +11,7 @@ import type {
 import { computeVisibility, normalizeAngle, screenDeltaToWorld } from './engine/vision';
 import { WorldManager, worldToChunk } from './engine/world';
 import { EntityManager } from './engine/entities';
+import { getRockVariant } from './engine/sprites';
 import {
   canCraftRecipe,
   consumeMaterials,
@@ -146,7 +147,7 @@ export default function App() {
   );
   const [dialogueState, setDialogueState] = useState({ speaker: '', text: '' });
   const [statusMessage, setStatusMessage] = useState<string | null>(
-    'Tala madera, pica piedra o abre Oficios y Trazos'
+    'Explora las vetas de pedernal, hierro y obsidiana'
   );
 
   const modalModeRef = useRef(modalMode);
@@ -159,7 +160,6 @@ export default function App() {
     }, 3200);
   };
 
-  // Emite ondas acústicas (anuladas automáticamente dentro de un Edicto de Silencio)
   const emitNoise = (x: number, y: number, maxRadius: number, alpha: number, forceColor?: string) => {
     if (worldRef.current.isSilencedAt(x, y) && !forceColor) {
       ripplesRef.current.push({
@@ -287,7 +287,16 @@ export default function App() {
           candidate = { tx, ty, type: 'tree', label: 'Talar árbol' };
           priorityBias = 0.25;
         } else if (tile.obj === 'rock') {
-          candidate = { tx, ty, type: 'rock', label: 'Picar roca' };
+          const rv = getRockVariant(tx, ty);
+          const label =
+            rv === 'obsidian'
+              ? 'Picar obsidiana'
+              : rv === 'iron'
+                ? 'Picar hierro'
+                : rv === 'flint'
+                  ? 'Picar pedernal'
+                  : 'Picar peña';
+          candidate = { tx, ty, type: 'rock', label };
           priorityBias = 0.25;
         }
 
@@ -311,9 +320,20 @@ export default function App() {
     if (p.health <= 0 || attackCooldownRef.current > 0) return;
     attackCooldownRef.current = 0.55;
 
+    const hasObsidianBlade = p.inventory.some((i) => i.id === 'obsidian_blade');
+    const hasIronPick = p.inventory.some((i) => i.id === 'iron_pick');
     const hasAxe = p.inventory.some((i) => i.id === 'stone_axe');
     const hasKnife = p.inventory.some((i) => i.id === 'knife');
-    const damage = hasAxe ? 34 : hasKnife ? 26 : 12;
+
+    const baseDamage = hasObsidianBlade
+      ? 42
+      : hasIronPick
+        ? 36
+        : hasAxe
+          ? 32
+          : hasKnife
+            ? 26
+            : 12;
 
     const target = entitiesRef.current.findClosestHostile(p.x, p.y, 2.2);
     if (target) {
@@ -327,7 +347,15 @@ export default function App() {
       angle: p.lookAngle,
       life: 0.22,
       maxLife: 0.22,
-      color: hasAxe ? '#f2cf8d' : hasKnife ? '#f5ebd0' : '#b8c4d4'
+      color: hasObsidianBlade
+        ? '#dfb8ff'
+        : hasIronPick
+          ? '#d6e2f0'
+          : hasAxe
+            ? '#f2cf8d'
+            : hasKnife
+              ? '#f5ebd0'
+              : '#b8c4d4'
     });
     emitNoise(p.x, p.y, 2.8, 0.55);
 
@@ -341,7 +369,8 @@ export default function App() {
       const diff = Math.abs(normalizeAngle(Math.atan2(dy, dx) - p.lookAngle));
       if (diff <= 1.15) {
         hitSomething = true;
-        const killed = entitiesRef.current.damageEntity(e.id, damage, p.x, p.y);
+        const finalDamage = hasObsidianBlade && e.kind === 'stalker' ? 64 : baseDamage;
+        const killed = entitiesRef.current.damageEntity(e.id, finalDamage, p.x, p.y);
         if (killed) {
           if (killed.kind === 'stalker') {
             p.inventory = addItemToList(p.inventory, {
@@ -362,14 +391,18 @@ export default function App() {
           }
           persistAll();
         } else {
-          notify(`Golpeaste a ${e.name} (-${damage})`);
+          notify(
+            hasObsidianBlade && e.kind === 'stalker'
+              ? `Tajo de obsidiana crítico (-${finalDamage})`
+              : `Golpeaste a ${e.name} (-${finalDamage})`
+          );
         }
         break;
       }
     }
 
     if (!hitSomething) {
-      notify(hasAxe || hasKnife ? 'Tajo al aire' : 'Golpe fallido');
+      notify(hasObsidianBlade || hasIronPick || hasAxe || hasKnife ? 'Tajo al aire' : 'Golpe fallido');
     }
     setHudTick((t) => t + 1);
   };
@@ -577,7 +610,7 @@ export default function App() {
         notify('Estás demasiado agotado para talar');
         return;
       }
-      const hasAxe = p.inventory.some((i) => i.id === 'stone_axe');
+      const hasAxe = p.inventory.some((i) => i.id === 'stone_axe' || i.id === 'iron_pick');
       const power = hasAxe ? 2 : 1;
       p.energy = Math.max(0, p.energy - 6);
       tile.hp = (tile.hp ?? 3) - power;
@@ -607,8 +640,11 @@ export default function App() {
         notify('Estás demasiado agotado para picar');
         return;
       }
+      const rv = getRockVariant(action.tx, action.ty);
+      const hasPick = p.inventory.some((i) => i.id === 'iron_pick');
       const hasAxe = p.inventory.some((i) => i.id === 'stone_axe');
-      const power = hasAxe ? 2 : 1;
+      const power = hasPick ? 3 : hasAxe ? 2 : 1;
+
       p.energy = Math.max(0, p.energy - 7);
       tile.hp = (tile.hp ?? 3) - power;
       attackArcsRef.current.push({
@@ -617,17 +653,31 @@ export default function App() {
         angle: Math.atan2(action.ty + 0.5 - p.y, action.tx + 0.5 - p.x),
         life: 0.2,
         maxLife: 0.2,
-        color: '#c9d2e0'
+        color: rv === 'obsidian' ? '#d4b2ff' : rv === 'iron' ? '#e39a5d' : '#c9d2e0'
       });
       emitNoise(action.tx + 0.5, action.ty + 0.5, 7.4, 0.88);
 
       if (tile.hp <= 0) {
         tile.obj = 'none';
         tile.hp = undefined;
-        world.dropGroundItem(action.tx, action.ty, { ...ITEM_TEMPLATES.stone_chunk, qty: 2 });
-        notify('Roca fracturada: 2 Piedras en el suelo');
+        if (rv === 'obsidian') {
+          world.dropGroundItem(action.tx, action.ty, { ...ITEM_TEMPLATES.obsidian_shard, qty: 2 });
+          p.magic = Math.min(100, p.magic + 6);
+          notify('Obsidiana extraída: 2 fragmentos en el suelo');
+        } else if (rv === 'iron') {
+          world.dropGroundItem(action.tx, action.ty, { ...ITEM_TEMPLATES.iron_ore, qty: 2 });
+          world.dropGroundItem(action.tx, action.ty, { ...ITEM_TEMPLATES.stone_chunk, qty: 1 });
+          notify('Veta rota: 2 Mena de hierro y 1 Piedra');
+        } else if (rv === 'flint') {
+          world.dropGroundItem(action.tx, action.ty, { ...ITEM_TEMPLATES.flint, qty: 2 });
+          world.dropGroundItem(action.tx, action.ty, { ...ITEM_TEMPLATES.stone_chunk, qty: 1 });
+          notify('Losa partida: 2 Pedernal y 1 Piedra');
+        } else {
+          world.dropGroundItem(action.tx, action.ty, { ...ITEM_TEMPLATES.stone_chunk, qty: 2 });
+          notify('Peña fracturada: 2 Piedras en el suelo');
+        }
       } else {
-        notify(`Picas la piedra (${tile.hp} golpes restantes)`);
+        notify(`Picas el mineral (${tile.hp} golpes restantes)`);
       }
       world.markDirty(action.tx, action.ty);
       persistAll();
@@ -978,7 +1028,6 @@ export default function App() {
     setHudTick((t) => t + 1);
   };
 
-  // Soltar un objeto lo deja físicamente en la casilla bajo tus pies
   const handleDropItem = (itemId: string) => {
     const p = stateRef.current.player;
     const { next, removed } = removeOneFromList(p.inventory, itemId);
