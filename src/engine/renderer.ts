@@ -1,4 +1,4 @@
-import type { AttackArc, Entity, NoiseRipple, PlayerState } from './types';
+import type { AttackArc, Entity, NoiseRipple, PlayerState, TileEdictType } from './types';
 import type { WorldManager } from './world';
 import { CONE_HALF_ANGLE, TILE_H, TILE_W, tileKey, worldToIso } from './vision';
 import { getSpriteAtlas, type Sprite } from './sprites';
@@ -40,10 +40,72 @@ function tileHash(tx: number, ty: number): number {
 
 function getNightOverlayAlpha(minutesOfDay: number): number {
   const hour = minutesOfDay / 60;
-  if (hour >= 7 && hour <= 17) return 0.08; // Día nublado medieval
-  if (hour > 17 && hour < 21) return 0.08 + ((hour - 17) / 4) * 0.68; // Ocaso
-  if (hour >= 21 || hour < 5) return 0.76; // Noche profunda (ideal para el farol)
-  return 0.76 - ((hour - 5) / 2) * 0.68; // Alba
+  if (hour >= 7 && hour <= 17) return 0.08;
+  if (hour > 17 && hour < 21) return 0.08 + ((hour - 17) / 4) * 0.68;
+  if (hour >= 21 || hour < 5) return 0.76;
+  return 0.76 - ((hour - 5) / 2) * 0.68;
+}
+
+function drawEdictGlyph(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  edict: TileEdictType,
+  timeSec: number
+) {
+  const pulse = 0.68 + Math.sin(timeSec * 3.4) * 0.25;
+  ctx.save();
+
+  if (edict === 'silence') {
+    ctx.strokeStyle = `rgba(132, 189, 223, ${0.75 * pulse})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 22, 11, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(196, 232, 255, ${0.55 * pulse})`;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(sx - 12, sy);
+    ctx.lineTo(sx, sy - 6);
+    ctx.lineTo(sx + 12, sy);
+    ctx.lineTo(sx, sy + 6);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (edict === 'watcher') {
+    ctx.fillStyle = `rgba(138, 28, 56, ${0.52 * pulse})`;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 14, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(242, 212, 140, ${0.82 * pulse})`;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 14, 7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff0c8';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (edict === 'repel') {
+    ctx.strokeStyle = `rgba(218, 134, 255, ${0.8 * pulse})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 21, 10.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(242, 218, 152, ${0.72 * pulse})`;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(sx - 15, sy - 4);
+    ctx.lineTo(sx + 15, sy + 4);
+    ctx.moveTo(sx - 15, sy + 4);
+    ctx.lineTo(sx + 15, sy - 4);
+    ctx.stroke();
+  }
+
+  ctx.restore();
 }
 
 function drawMedievalFigure(
@@ -67,13 +129,11 @@ function drawMedievalFigure(
   const bob = Math.abs(Math.cos(walkPhase)) * 1.4;
   const crouch = sneaking ? 4 : 0;
 
-  // Sombra
   ctx.fillStyle = 'rgba(0,0,0,0.46)';
   ctx.beginPath();
   ctx.ellipse(sx, sy, 11.5, 5.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Piernas animadas
   ctx.strokeStyle = '#1d1b24';
   ctx.lineWidth = 3;
   ctx.lineCap = 'round';
@@ -84,7 +144,6 @@ function drawMedievalFigure(
   ctx.lineTo(sx + 3 + stride * 0.5, sy - 1 - stride * 0.35);
   ctx.stroke();
 
-  // Capa / túnica medieval
   ctx.fillStyle = options.hitFlash ? '#ffffff' : cloakColor;
   ctx.beginPath();
   ctx.moveTo(sx - 8, sy - 6 + crouch - bob);
@@ -94,17 +153,14 @@ function drawMedievalFigure(
   ctx.closePath();
   ctx.fill();
 
-  // Cinturón y ribete
   ctx.fillStyle = trimColor;
   ctx.fillRect(sx - 6.5, sy - 15 + crouch - bob, 13, 2);
 
-  // Hombros / esclavina
   ctx.fillStyle = options.hitFlash ? '#ffffff' : hoodColor;
   ctx.beginPath();
   ctx.ellipse(sx, sy - 23 + crouch - bob, 8.5, 4, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Cabeza y capucha
   ctx.fillStyle = '#d6b496';
   ctx.beginPath();
   ctx.arc(sx, sy - 30 + crouch - bob, 5.3, 0, Math.PI * 2);
@@ -115,7 +171,6 @@ function drawMedievalFigure(
   ctx.arc(sx, sy - 31 + crouch - bob, 5.8, Math.PI, Math.PI * 2);
   ctx.fill();
 
-  // Orientación de mirada en la dirección isométrica
   const lookIso = worldToIso(Math.cos(lookAngle), Math.sin(lookAngle));
   const len = Math.hypot(lookIso.x, lookIso.y) || 1;
   const dirX = lookIso.x / len;
@@ -156,6 +211,7 @@ export function renderGame(
   ripples: NoiseRipple[],
   attackArcs: AttackArc[],
   minutesOfDay: number,
+  totalMinutes: number,
   timeSec: number
 ) {
   const atlas = getSpriteAtlas();
@@ -172,20 +228,20 @@ export function renderGame(
   const insideRoomId = playerTile?.roomId ?? 0;
 
   const viewRange = 13;
-  const waterFrame = Math.floor(timeSec * 1.4) & 1;
+  const waterPhase = Math.floor(timeSec * 0.9);
   const drawables: Drawable[] = [];
   const lights: LightSource[] = [];
+  const revealedThroughFog: { esx: number; esy: number; kind: Entity['kind'] }[] = [];
 
-  // Luz del jugador (farol cálido o percepción mínima a oscuras)
   const flicker = 1 + Math.sin(timeSec * 11) * 0.025 + Math.sin(timeSec * 23) * 0.015;
   lights.push({
     sx: width / 2,
     sy: height / 2 - 14,
-    radius: player.lanternOn ? 185 * flicker : 74,
+    radius: player.lanternOn ? 185 * flicker : 76,
     warmColor: player.lanternOn ? 'rgba(246, 194, 102, 0.16)' : undefined
   });
 
-  // 1. Capa de suelo con sprites pre-renderizados
+  // 1. Capa de suelo, edictos en el suelo y objetos estáticos
   for (let ty = pty - viewRange; ty <= pty + viewRange; ty++) {
     for (let tx = ptx - viewRange; tx <= ptx + viewRange; tx++) {
       const tile = world.getTileIfLoaded(tx, ty);
@@ -212,16 +268,42 @@ export function renderGame(
       } else if (tile.ground === 'stone_floor') {
         groundSp = atlas.stoneFloor;
       } else {
-        groundSp = atlas.water[waterFrame];
+        groundSp = atlas.water[(h + waterPhase) & 3];
       }
 
       if (!isVisible) ctx.globalAlpha = 0.28;
       drawSprite(ctx, groundSp, sx, sy);
+
+      // Edictos trazados directamente en el suelo
+      if (tile.edict && tile.edict !== 'none') {
+        drawEdictGlyph(ctx, sx, sy, tile.edict, timeSec);
+        if (tile.edict === 'silence' && isVisible) {
+          lights.push({
+            sx,
+            sy,
+            radius: 75,
+            warmColor: 'rgba(132, 189, 223, 0.1)'
+          });
+        }
+      }
+
       if (!isVisible) ctx.globalAlpha = 1;
+
+      // Pilas de materiales tirados en el suelo
+      if (tile.groundItems && tile.groundItems.length > 0 && isVisible) {
+        drawables.push({
+          depth: tx + ty + 0.2,
+          draw: () => {
+            drawSprite(ctx, atlas.groundPile, sx, sy);
+          }
+        });
+      }
 
       if (tile.obj !== 'none') {
         const objType = tile.obj;
         const hasBerries = tile.hasBerries;
+        const hasMushrooms = tile.hasMushrooms;
+        const barricade = tile.barricade ?? 0;
         const tileRoom = tile.roomId ?? 0;
 
         if (objType === 'rift' && isVisible) {
@@ -230,6 +312,20 @@ export function renderGame(
             sy: sy - 18,
             radius: 112 * (0.92 + Math.sin(timeSec * 4) * 0.08),
             warmColor: 'rgba(182, 92, 255, 0.16)'
+          });
+        } else if (objType === 'campfire' && isVisible) {
+          lights.push({
+            sx,
+            sy: sy - 10,
+            radius: 180 * flicker,
+            warmColor: 'rgba(255, 168, 72, 0.2)'
+          });
+        } else if (objType === 'brazier' && isVisible) {
+          lights.push({
+            sx,
+            sy: sy - 14,
+            radius: 170 * flicker,
+            warmColor: 'rgba(196, 134, 255, 0.19)'
           });
         }
 
@@ -240,7 +336,10 @@ export function renderGame(
               insideRoomId > 0 &&
               tileRoom === insideRoomId &&
               (tx >= ptx || ty >= pty) &&
-              (objType === 'wall' || objType === 'door_closed' || objType === 'door_open');
+              (objType === 'wall' ||
+                objType === 'wood_wall' ||
+                objType === 'door_closed' ||
+                objType === 'door_open');
 
             const occludingPlayer =
               objType === 'tree' && tx >= ptx && ty >= pty && tx - ptx <= 2 && ty - pty <= 2;
@@ -252,8 +351,26 @@ export function renderGame(
 
             if (objType === 'wall') {
               drawSprite(ctx, isFrontWall ? atlas.wallCut : atlas.wallTall, sx, sy);
+            } else if (objType === 'wood_wall') {
+              drawSprite(ctx, isFrontWall ? atlas.woodWallCut : atlas.woodWallTall, sx, sy);
             } else if (objType === 'door_closed') {
               drawSprite(ctx, isFrontWall ? atlas.doorCut : atlas.doorClosed, sx, sy);
+              if (barricade > 0 && !isFrontWall) {
+                ctx.strokeStyle = '#9c7143';
+                ctx.lineWidth = 3.2;
+                ctx.beginPath();
+                ctx.moveTo(sx - 18, sy - 10);
+                ctx.lineTo(sx + 16, sy - 22);
+                if (barricade >= 2) {
+                  ctx.moveTo(sx - 16, sy - 26);
+                  ctx.lineTo(sx + 18, sy - 12);
+                }
+                if (barricade >= 3) {
+                  ctx.moveTo(sx - 14, sy - 33);
+                  ctx.lineTo(sx + 14, sy - 33);
+                }
+                ctx.stroke();
+              }
             } else if (objType === 'door_open') {
               drawSprite(ctx, atlas.doorOpen, sx, sy);
             } else if (objType === 'chest') {
@@ -269,6 +386,55 @@ export function renderGame(
               );
             } else if (objType === 'tree') {
               drawSprite(ctx, (h & 1) === 0 ? atlas.treePine : atlas.treeOak, sx, sy);
+            } else if (objType === 'stump') {
+              drawSprite(
+                ctx,
+                hasMushrooms && isVisible ? atlas.stumpMushrooms : atlas.stumpEmpty,
+                sx,
+                sy
+              );
+            } else if (objType === 'stakes') {
+              drawSprite(ctx, atlas.stakes, sx, sy);
+            } else if (objType === 'campfire_out') {
+              drawSprite(ctx, atlas.campfireOut, sx, sy);
+            } else if (objType === 'campfire') {
+              drawSprite(ctx, atlas.campfireBase, sx, sy);
+              if (isVisible) {
+                const fl = Math.sin(timeSec * 14 + tx) * 2.5;
+                ctx.fillStyle = '#e86825';
+                ctx.beginPath();
+                ctx.moveTo(sx - 7, sy - 1);
+                ctx.quadraticCurveTo(sx - 4, sy - 16 + fl, sx, sy - 21 - fl);
+                ctx.quadraticCurveTo(sx + 6, sy - 15 - fl, sx + 7, sy - 1);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.fillStyle = '#ffe082';
+                ctx.beginPath();
+                ctx.moveTo(sx - 3.5, sy - 1);
+                ctx.quadraticCurveTo(sx, sy - 13 - fl * 0.6, sx + 3.5, sy - 1);
+                ctx.closePath();
+                ctx.fill();
+              }
+            } else if (objType === 'brazier') {
+              drawSprite(ctx, atlas.brazierBase, sx, sy);
+              if (isVisible) {
+                const fl = Math.sin(timeSec * 10 + ty) * 2.5;
+                ctx.fillStyle = '#9d4edd';
+                ctx.beginPath();
+                ctx.moveTo(sx - 7, sy - 12);
+                ctx.quadraticCurveTo(sx - 2, sy - 28 + fl, sx, sy - 34 - fl);
+                ctx.quadraticCurveTo(sx + 5, sy - 26 - fl, sx + 7, sy - 12);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.fillStyle = '#f8eed2';
+                ctx.beginPath();
+                ctx.moveTo(sx - 3, sy - 12);
+                ctx.quadraticCurveTo(sx, sy - 25 - fl * 0.5, sx + 3, sy - 12);
+                ctx.closePath();
+                ctx.fill();
+              }
             } else if (objType === 'rift' && isVisible) {
               const pulse = 0.82 + Math.sin(timeSec * 4.2) * 0.2;
               const grad = ctx.createRadialGradient(sx, sy - 18, 2, sx, sy - 18, 30 * pulse);
@@ -280,7 +446,6 @@ export function renderGame(
               ctx.arc(sx, sy - 18, 30 * pulse, 0, Math.PI * 2);
               ctx.fill();
 
-              // Grieta vertical y chispas flotantes
               ctx.strokeStyle = '#f8eeff';
               ctx.lineWidth = 2.4;
               ctx.beginPath();
@@ -310,12 +475,19 @@ export function renderGame(
     const etx = Math.floor(e.x);
     const ety = Math.floor(e.y);
     const isVisible = visibleTiles.has(tileKey(etx, ety));
+    const isRevealed = e.revealedUntilSec > timeSec;
     const dist = Math.hypot(e.x - player.x, e.y - player.y);
-    if (!isVisible && dist > 2.4) continue;
 
     const eIso = worldToIso(e.x, e.y);
     const esx = eIso.x + camX;
     const esy = eIso.y + camY;
+
+    if (!isVisible && isRevealed && dist < 20) {
+      revealedThroughFog.push({ esx, esy, kind: e.kind });
+      continue;
+    }
+
+    if (!isVisible && dist > 2.4) continue;
 
     if (e.kind === 'villager' && isVisible) {
       lights.push({
@@ -331,7 +503,6 @@ export function renderGame(
       draw: () => {
         if (!isVisible) ctx.globalAlpha = 0.28;
 
-        // Cono de vigilancia sutil para hostiles
         if (isVisible && e.kind !== 'villager') {
           const leftIso = worldToIso(
             Math.cos(e.lookAngle - 0.7),
@@ -347,9 +518,11 @@ export function renderGame(
           ctx.fillStyle =
             e.aiState === 'chase'
               ? 'rgba(184, 42, 74, 0.22)'
-              : e.aiState === 'investigate'
-                ? 'rgba(220, 186, 108, 0.16)'
-                : 'rgba(132, 189, 223, 0.1)';
+              : e.aiState === 'flee'
+                ? 'rgba(192, 108, 255, 0.16)'
+                : e.aiState === 'investigate'
+                  ? 'rgba(220, 186, 108, 0.16)'
+                  : 'rgba(132, 189, 223, 0.1)';
           ctx.beginPath();
           ctx.moveTo(esx, esy);
           ctx.arc(esx, esy, 44, a1, a2);
@@ -384,7 +557,6 @@ export function renderGame(
             { hasBlade: true, hitFlash: e.hitFlash > 0, timeSec }
           );
         } else {
-          // Acechador del Eclipse
           const hover = Math.sin(timeSec * 5 + e.x) * 2.5;
           ctx.fillStyle = 'rgba(0,0,0,0.44)';
           ctx.beginPath();
@@ -414,11 +586,20 @@ export function renderGame(
         }
 
         if (isVisible && e.kind !== 'villager') {
-          if (e.aiState === 'chase' || e.aiState === 'investigate') {
+          if (e.aiState === 'chase' || e.aiState === 'investigate' || e.aiState === 'flee') {
             ctx.font = 'bold 14px Cinzel, serif';
             ctx.textAlign = 'center';
-            ctx.fillStyle = e.aiState === 'chase' ? '#ff6b81' : '#f2d998';
-            ctx.fillText(e.aiState === 'chase' ? '!' : '?', esx, esy - 44);
+            ctx.fillStyle =
+              e.aiState === 'chase'
+                ? '#ff6b81'
+                : e.aiState === 'flee'
+                  ? '#d89eff'
+                  : '#f2d998';
+            ctx.fillText(
+              e.aiState === 'chase' ? '!' : e.aiState === 'flee' ? '«' : '?',
+              esx,
+              esy - 44
+            );
           }
 
           if (e.hp < e.maxHp) {
@@ -441,7 +622,6 @@ export function renderGame(
   drawables.push({
     depth: player.x + player.y,
     draw: () => {
-      // Arco sutil de visión en el suelo
       const dirLeft = worldToIso(
         Math.cos(player.lookAngle - CONE_HALF_ANGLE),
         Math.sin(player.lookAngle - CONE_HALF_ANGLE)
@@ -501,15 +681,17 @@ export function renderGame(
     const iso = worldToIso(r.x, r.y);
     const sx = iso.x + camX;
     const sy = iso.y + camY;
-    ctx.strokeStyle = `rgba(220, 206, 170, ${r.alpha})`;
-    ctx.lineWidth = 1.4;
+    const rgb = r.color ?? '220, 206, 170';
+    ctx.strokeStyle = `rgba(${rgb}, ${r.alpha})`;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.ellipse(sx, sy, r.radius * 28, r.radius * 14, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  // 5. Mapa de oscuridad e iluminación dinámica a 1/4 de resolución (ultra liviano)
-  const nightAlpha = getNightOverlayAlpha(minutesOfDay);
+  // 5. Oscuridad dinámica e iluminación (atenuada si tienes Visión Lívida)
+  const nightVisionActive = player.nightVisionUntilMin > totalMinutes;
+  const nightAlpha = getNightOverlayAlpha(minutesOfDay) * (nightVisionActive ? 0.3 : 1);
   const lc = ensureLightCanvas(width, height);
   const lctx = lc.getContext('2d')!;
   const scaleX = lc.width / width;
@@ -539,7 +721,7 @@ export function renderGame(
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(lc, 0, 0, width, height);
 
-  // Resplandor cálido del farol y luz violeta de grietas
+  // Resplandores cálidos y arcanos
   for (const lt of lights) {
     if (!lt.warmColor) continue;
     const glow = ctx.createRadialGradient(lt.sx, lt.sy, 4, lt.sx, lt.sy, lt.radius * 0.78);
@@ -551,7 +733,35 @@ export function renderGame(
     ctx.fill();
   }
 
-  // 6. Viñetas de saturación mágica y salud crítica
+  // Siluetas reveladas por el Edicto de Vigía a través de paredes y oscuridad
+  for (const rev of revealedThroughFog) {
+    const pulse = 0.65 + Math.sin(timeSec * 6) * 0.3;
+    ctx.save();
+    ctx.strokeStyle = `rgba(246, 212, 134, ${pulse})`;
+    ctx.fillStyle = `rgba(176, 36, 72, ${0.42 * pulse})`;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(rev.esx, rev.esy, 15, 7.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.roundRect(rev.esx - 7, rev.esy - 28, 14, 24, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(rev.esx, rev.esy - 32, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 6. Tinte sutil de Visión Lívida + viñetas de saturación y salud
+  if (nightVisionActive) {
+    ctx.fillStyle = 'rgba(110, 148, 224, 0.08)';
+    ctx.fillRect(0, 0, width, height);
+  }
+
   if (player.magic > 20) {
     const intensity = Math.min((player.magic - 20) / 80, 1);
     const pulse = 0.75 + Math.sin(timeSec * 3.5) * 0.25;
