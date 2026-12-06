@@ -15,6 +15,14 @@ interface LightSource {
   warmColor?: string;
 }
 
+interface FireflyNode {
+  sx: number;
+  sy: number;
+  seed: number;
+  count: number;
+  tint: 'warm' | 'arcane';
+}
+
 let lightCanvas: HTMLCanvasElement | null = null;
 
 function ensureLightCanvas(w: number, h: number): HTMLCanvasElement {
@@ -44,6 +52,15 @@ function getNightOverlayAlpha(minutesOfDay: number): number {
   if (hour > 17 && hour < 21) return 0.08 + ((hour - 17) / 4) * 0.68;
   if (hour >= 21 || hour < 5) return 0.76;
   return 0.76 - ((hour - 5) / 2) * 0.68;
+}
+
+// Intensidad de luciérnagas: tenues de día en claros sombríos, luminosas del ocaso al alba
+function getFireflyVisibility(minutesOfDay: number): number {
+  const hour = minutesOfDay / 60;
+  if (hour >= 19 || hour < 5.5) return 1.0;
+  if (hour >= 17 && hour < 19) return 0.25 + ((hour - 17) / 2) * 0.75;
+  if (hour >= 5.5 && hour < 7.5) return 1.0 - ((hour - 5.5) / 2) * 0.75;
+  return 0.24;
 }
 
 function drawEdictGlyph(
@@ -231,6 +248,7 @@ export function renderGame(
   const waterPhase = Math.floor(timeSec * 0.9);
   const drawables: Drawable[] = [];
   const lights: LightSource[] = [];
+  const fireflies: FireflyNode[] = [];
   const revealedThroughFog: { esx: number; esy: number; kind: Entity['kind'] }[] = [];
 
   const flicker = 1 + Math.sin(timeSec * 11) * 0.025 + Math.sin(timeSec * 23) * 0.015;
@@ -241,7 +259,7 @@ export function renderGame(
     warmColor: player.lanternOn ? 'rgba(246, 194, 102, 0.16)' : undefined
   });
 
-  // 1. Capa de suelo, edictos en el suelo y objetos estáticos
+  // 1. Capa de suelo, edictos, luciérnagas y objetos estáticos
   for (let ty = pty - viewRange; ty <= pty + viewRange; ty++) {
     for (let tx = ptx - viewRange; tx <= ptx + viewRange; tx++) {
       const tile = world.getTileIfLoaded(tx, ty);
@@ -274,7 +292,6 @@ export function renderGame(
       if (!isVisible) ctx.globalAlpha = 0.28;
       drawSprite(ctx, groundSp, sx, sy);
 
-      // Edictos trazados directamente en el suelo
       if (tile.edict && tile.edict !== 'none') {
         drawEdictGlyph(ctx, sx, sy, tile.edict, timeSec);
         if (tile.edict === 'silence' && isVisible) {
@@ -289,7 +306,19 @@ export function renderGame(
 
       if (!isVisible) ctx.globalAlpha = 1;
 
-      // Pilas de materiales tirados en el suelo
+      // Luciérnagas en puntos selectos (lagos, zarzales, hongos lívidos y algunos claros)
+      if (isVisible) {
+        if (tile.obj === 'stump' && tile.hasMushrooms) {
+          fireflies.push({ sx, sy: sy - 10, seed: h, count: 2, tint: 'arcane' });
+        } else if (tile.obj === 'bush' && h % 3 === 0) {
+          fireflies.push({ sx, sy: sy - 14, seed: h, count: 2, tint: 'warm' });
+        } else if (tile.ground === 'water' && h % 7 === 0) {
+          fireflies.push({ sx, sy: sy - 10, seed: h, count: 1, tint: 'warm' });
+        } else if (tile.ground === 'grass' && tile.obj === 'none' && h % 23 === 0) {
+          fireflies.push({ sx, sy: sy - 14, seed: h, count: 2, tint: 'warm' });
+        }
+      }
+
       if (tile.groundItems && tile.groundItems.length > 0 && isVisible) {
         drawables.push({
           depth: tx + ty + 0.2,
@@ -385,7 +414,16 @@ export function renderGame(
                 sy
               );
             } else if (objType === 'tree') {
-              drawSprite(ctx, (h & 1) === 0 ? atlas.treePine : atlas.treeOak, sx, sy);
+              const treeKind = h % 10;
+              const treeSp =
+                treeKind <= 3
+                  ? atlas.treePine
+                  : treeKind <= 6
+                    ? atlas.treeOak
+                    : treeKind <= 8
+                      ? atlas.treeDead
+                      : atlas.treeCursed;
+              drawSprite(ctx, treeSp, sx, sy);
             } else if (objType === 'stump') {
               drawSprite(
                 ctx,
@@ -689,7 +727,7 @@ export function renderGame(
     ctx.stroke();
   }
 
-  // 5. Oscuridad dinámica e iluminación (atenuada si tienes Visión Lívida)
+  // 5. Oscuridad dinámica e iluminación
   const nightVisionActive = player.nightVisionUntilMin > totalMinutes;
   const nightAlpha = getNightOverlayAlpha(minutesOfDay) * (nightVisionActive ? 0.3 : 1);
   const lc = ensureLightCanvas(width, height);
@@ -733,6 +771,43 @@ export function renderGame(
     ctx.fill();
   }
 
+  // 6. Luciérnagas brillando sobre la oscuridad nocturna
+  const ffVis = getFireflyVisibility(minutesOfDay);
+  for (const node of fireflies) {
+    for (let i = 0; i < node.count; i++) {
+      const p = (node.seed % 97) * 0.13 + i * 2.7;
+      const spd = 0.65 + ((node.seed + i * 19) % 7) * 0.11;
+      const fx = node.sx + Math.sin(timeSec * spd + p) * 14 + Math.cos(timeSec * 0.45 + p) * 5;
+      const fy = node.sy + Math.cos(timeSec * spd * 1.25 + p) * 8 - 4;
+      const pulse = 0.22 + 0.78 * Math.pow(0.5 + 0.5 * Math.sin(timeSec * (2.1 + i * 0.6) + p * 2), 2);
+      const alpha = pulse * ffVis;
+
+      if (alpha < 0.08) continue;
+
+      if (node.tint === 'arcane') {
+        ctx.fillStyle = `rgba(196, 148, 255, ${alpha * 0.28})`;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = `rgba(238, 224, 255, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = `rgba(232, 214, 118, ${alpha * 0.28})`;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = `rgba(255, 248, 196, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 1.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
   // Siluetas reveladas por el Edicto de Vigía a través de paredes y oscuridad
   for (const rev of revealedThroughFog) {
     const pulse = 0.65 + Math.sin(timeSec * 6) * 0.3;
@@ -756,7 +831,6 @@ export function renderGame(
     ctx.restore();
   }
 
-  // 6. Tinte sutil de Visión Lívida + viñetas de saturación y salud
   if (nightVisionActive) {
     ctx.fillStyle = 'rgba(110, 148, 224, 0.08)';
     ctx.fillRect(0, 0, width, height);
