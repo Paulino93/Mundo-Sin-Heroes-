@@ -29,7 +29,7 @@ export function TradeModal({
   onClose
 }: TradeModalProps) {
   const [tab, setTab] = useState<'buy' | 'sell'>('buy');
-  const catalog = getRegionTradeCatalog(region);
+  const catalog = getRegionTradeCatalog(region, npcName);
   const sellable = playerInventory.filter((it) => it.id !== 'coins');
   const dialogue = getRegionDialogue(region);
 
@@ -62,7 +62,6 @@ export function TradeModal({
           padding: '16px 18px 28px'
         }}
       >
-        {/* Cabecera */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <div>
             <div className="eclipse-font-display gold-ink" style={{ fontSize: 15, fontWeight: 700 }}>
@@ -70,7 +69,8 @@ export function TradeModal({
             </div>
             <div className="eclipse-tabular" style={{ fontSize: 12.5, color: '#a8a0b4', marginTop: 2 }}>
               {region.name} ({condLabel}) ·{' '}
-              <span style={{ color: '#f2da99' }}>{playerCoins} monedas</span>
+              <span style={{ color: '#f2da99' }}>Tú: {playerCoins} mon.</span> ·{' '}
+              <span style={{ color: '#b4d6ea' }}>Arcas: {region.coins} mon.</span>
             </div>
           </div>
 
@@ -81,7 +81,6 @@ export function TradeModal({
           </button>
         </div>
 
-        {/* Palabras del residente según el estado real del asentamiento */}
         <p
           style={{
             margin: '10px 0 12px',
@@ -97,13 +96,12 @@ export function TradeModal({
           “{dialogue}”
         </p>
 
-        {/* Pestañas Comprar / Vender */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
           <button
             className={`talisman-btn ${tab === 'buy' ? 'is-amber' : ''}`}
             onClick={() => setTab('buy')}
           >
-            Comprar
+            Puesto ({catalog.reduce((s, o) => s + o.stock, 0)})
           </button>
           <button
             className={`talisman-btn ${tab === 'sell' ? 'is-lunar' : ''}`}
@@ -116,13 +114,20 @@ export function TradeModal({
         {tab === 'buy' ? (
           <div style={{ display: 'grid', gap: 7, marginTop: 12 }}>
             {catalog.map((offer) => {
-              const canAfford = playerCoins >= offer.buyPrice;
+              const outOfStock = offer.stock <= 0;
+              const canBuy = !outOfStock && playerCoins >= offer.buyPrice;
               return (
                 <div key={offer.item.id} className="eclipse-item-row">
                   <div>
-                    <div style={{ fontSize: 15, color: '#f2e6cb' }}>
-                      {offer.item.name}
-                      {offer.tag && (
+                    <div style={{ fontSize: 15, color: outOfStock ? '#7c7588' : '#f2e6cb' }}>
+                      {offer.item.name}{' '}
+                      <span
+                        className="eclipse-tabular"
+                        style={{ fontSize: 12.5, color: outOfStock ? '#c96279' : '#b8cfdf' }}
+                      >
+                        {outOfStock ? '(agotado)' : `×${offer.stock}`}
+                      </span>
+                      {offer.tag && !outOfStock && (
                         <span
                           style={{
                             marginLeft: 6,
@@ -146,11 +151,11 @@ export function TradeModal({
 
                   <button
                     className="eclipse-mini-btn eclipse-tabular"
-                    disabled={!canAfford}
+                    disabled={!canBuy}
                     onClick={() => onBuyOffer(offer)}
-                    style={{ opacity: canAfford ? 1 : 0.36 }}
+                    style={{ opacity: canBuy ? 1 : 0.34 }}
                   >
-                    {offer.buyPrice} mon.
+                    {outOfStock ? 'Vacío' : `${offer.buyPrice} mon.`}
                   </button>
                 </div>
               );
@@ -165,6 +170,7 @@ export function TradeModal({
             ) : (
               sellable.map((it) => {
                 const { price, bonus } = getSellPriceInRegion(it, region);
+                const merchantCanPay = region.coins >= price;
                 return (
                   <div key={it.id} className="eclipse-item-row">
                     <div>
@@ -174,12 +180,15 @@ export function TradeModal({
                       <div className="eclipse-tabular" style={{ fontSize: 12, color: '#9c95a6' }}>
                         {(it.weight * it.qty).toFixed(1)} kg
                         {bonus && <span style={{ color: '#f2cf7e' }}> · {bonus}</span>}
+                        {!merchantCanPay && <span style={{ color: '#d67488' }}> · arcas insuficientes</span>}
                       </div>
                     </div>
 
                     <button
                       className="eclipse-mini-btn eclipse-tabular"
+                      disabled={!merchantCanPay}
                       onClick={() => onSellItem(it.id)}
+                      style={{ opacity: merchantCanPay ? 1 : 0.36 }}
                     >
                       +{price} mon.
                     </button>
