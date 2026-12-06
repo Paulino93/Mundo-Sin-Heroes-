@@ -1,14 +1,19 @@
 import React, { useRef, useState } from 'react';
 import type { Item, NearbyAction, PlayerState } from '../engine/types';
+import type { Recipe, RecipeCategory } from '../engine/crafting';
 import {
   AstrolabeStar,
+  AxeSigil,
   BagSigil,
+  BarricadeSigil,
   BerrySigil,
   BladeSigil,
   CampfireSigil,
   ChestSigil,
   CloseSigil,
+  CraftSigil,
   EnergySigil,
+  EyeSigil,
   GearSigil,
   HealthSigil,
   HungerSigil,
@@ -16,12 +21,20 @@ import {
   LanternSigil,
   MagicSigil,
   MoonSigil,
+  MushroomSigil,
+  PickupSigil,
   StealthSigil,
   SunSigil,
   TalkSigil,
   WaxSealMoodle,
   WeightSigil
 } from './Sigils';
+
+export interface RecipeViewState {
+  recipe: Recipe;
+  canCraft: boolean;
+  ingredients: { label: string; have: number; need: number }[];
+}
 
 interface HudProps {
   day: number;
@@ -33,18 +46,26 @@ interface HudProps {
   currentWeight: number;
   nearbyAction: NearbyAction | null;
   hostileNear: boolean;
+  canBarricadeDoor: boolean;
+  nearCampfire: boolean;
+  isSilenced: boolean;
+  nightVisionActive: boolean;
   statusMessage: string | null;
-  modalMode: 'none' | 'inventory' | 'chest' | 'dialogue';
+  modalMode: 'none' | 'inventory' | 'chest' | 'dialogue' | 'craft';
   dialogueSpeaker: string;
   dialogueText: string;
   chestItems: Item[];
+  recipeStates: RecipeViewState[];
   onJoystickChange: (dx: number, dy: number) => void;
   onTriggerAction: () => void;
   onAttack: () => void;
+  onBarricadeDoor: () => void;
   onToggleSneak: () => void;
   onToggleLantern: () => void;
   onRest: () => void;
   onOpenInventory: () => void;
+  onOpenCraft: () => void;
+  onExecuteRecipe: (recipeId: string) => void;
   onCloseModal: () => void;
   onUseItem: (itemId: string) => void;
   onDropItem: (itemId: string) => void;
@@ -57,7 +78,7 @@ interface HudProps {
 interface MoodleItem {
   key: string;
   label: string;
-  severity: 'warn' | 'danger' | 'arcane';
+  severity: 'warn' | 'danger' | 'arcane' | 'lunar';
   icon: React.ReactNode;
 }
 
@@ -71,16 +92,24 @@ function renderActionSigil(type?: NearbyAction['type']) {
   switch (type) {
     case 'door':
       return <KeySigil size={15} />;
+    case 'unbarricade':
+      return <BarricadeSigil size={15} color="#f6e7c1" />;
     case 'chest':
       return <ChestSigil size={15} />;
     case 'bush':
       return <BerrySigil size={15} />;
+    case 'stump':
+      return <MushroomSigil size={15} />;
+    case 'tree':
+    case 'rock':
+      return <AxeSigil size={15} />;
+    case 'pickup':
+    case 'ash':
+      return <PickupSigil size={15} />;
     case 'rift':
       return <MagicSigil size={15} color="#e9c8ff" />;
     case 'talk':
       return <TalkSigil size={15} />;
-    case 'attack':
-      return <BladeSigil size={15} color="#f7e7c4" />;
     default:
       return <AstrolabeStar size={14} />;
   }
@@ -97,18 +126,26 @@ export function HudOverlay(props: HudProps) {
     currentWeight,
     nearbyAction,
     hostileNear,
+    canBarricadeDoor,
+    nearCampfire,
+    isSilenced,
+    nightVisionActive,
     statusMessage,
     modalMode,
     dialogueSpeaker,
     dialogueText,
     chestItems,
+    recipeStates,
     onJoystickChange,
     onTriggerAction,
     onAttack,
+    onBarricadeDoor,
     onToggleSneak,
     onToggleLantern,
     onRest,
     onOpenInventory,
+    onOpenCraft,
+    onExecuteRecipe,
     onCloseModal,
     onUseItem,
     onDropItem,
@@ -124,6 +161,7 @@ export function HudOverlay(props: HudProps) {
   const [joyActive, setJoyActive] = useState(false);
   const [activeMoodleTip, setActiveMoodleTip] = useState<string | null>(null);
   const [showChronicleMeta, setShowChronicleMeta] = useState(false);
+  const [craftTab, setCraftTab] = useState<RecipeCategory>('build');
 
   const maxJoyRadius = 38;
   const hour = (minutesOfDay / 60) % 24;
@@ -210,8 +248,25 @@ export function HudOverlay(props: HudProps) {
       icon: <MagicSigil size={17} />
     });
   }
+  if (isSilenced) {
+    moodles.push({
+      key: 'silenced',
+      label: 'Bajo Edicto de Silencio',
+      severity: 'lunar',
+      icon: <StealthSigil size={17} color="#b8e0ff" />
+    });
+  }
+  if (nightVisionActive) {
+    moodles.push({
+      key: 'nightvision',
+      label: 'Visión lívida nocturna',
+      severity: 'arcane',
+      icon: <EyeSigil size={17} color="#e5c2ff" />
+    });
+  }
 
   const joyAngleDeg = (Math.atan2(knob.y, knob.x) * 180) / Math.PI + 90;
+  const visibleRecipes = recipeStates.filter((r) => r.recipe.category === craftTab);
 
   return (
     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
@@ -341,7 +396,7 @@ export function HudOverlay(props: HudProps) {
               setActiveMoodleTip(activeMoodleTip === m.label ? null : m.label);
             }}
           >
-            <WaxSealMoodle severity={m.severity} size={46}>
+            <WaxSealMoodle severity={m.severity} size={44}>
               {m.icon}
             </WaxSealMoodle>
           </button>
@@ -438,24 +493,24 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
-      {/* CONTROLES DERECHOS EN REJILLA COMPACTA 2x2 + CARTELA HERÁLDICA */}
+      {/* CONTROLES DERECHOS */}
       {modalMode === 'none' && player.health > 0 && (
         <div
           style={{
             position: 'absolute',
-            bottom: 20,
+            bottom: 18,
             right: 14,
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'flex-end',
-            gap: 7,
+            gap: 6,
             pointerEvents: 'auto'
           }}
         >
           {hostileNear && (
             <button
               className="talisman-btn is-crimson"
-              style={{ width: 190, height: 38 }}
+              style={{ width: 190, height: 36 }}
               onClick={(e) => {
                 e.stopPropagation();
                 onAttack();
@@ -463,6 +518,20 @@ export function HudOverlay(props: HudProps) {
             >
               <BladeSigil size={15} />
               <span>Asestar golpe</span>
+            </button>
+          )}
+
+          {canBarricadeDoor && (
+            <button
+              className="talisman-btn is-amber"
+              style={{ width: 190, height: 34 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onBarricadeDoor();
+              }}
+            >
+              <BarricadeSigil size={14} />
+              <span>Atrancar puerta</span>
             </button>
           )}
 
@@ -519,6 +588,22 @@ export function HudOverlay(props: HudProps) {
           </div>
 
           <button
+            className="talisman-btn"
+            style={{
+              width: 190,
+              height: 34,
+              borderColor: 'rgba(214, 192, 138, 0.52)'
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenCraft();
+            }}
+          >
+            <CraftSigil size={14} />
+            <span>Oficios y Trazos</span>
+          </button>
+
+          <button
             className={`heraldic-action-btn ${nearbyAction ? 'is-ready' : ''}`}
             disabled={!nearbyAction}
             onClick={(e) => {
@@ -547,6 +632,134 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
+      {/* MODAL DE OFICIOS, REFUGIO Y EDICTOS */}
+      {modalMode === 'craft' && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'rgba(4, 3, 8, 0.84)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 14,
+            pointerEvents: 'auto'
+          }}
+        >
+          <div
+            className="eclipse-parchment"
+            style={{
+              width: '100%',
+              maxWidth: 450,
+              maxHeight: '86vh',
+              overflowY: 'auto',
+              padding: '16px 18px 28px'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <div>
+                <div className="eclipse-font-display gold-ink" style={{ fontSize: 15, fontWeight: 700 }}>
+                  Oficios y Trazos
+                </div>
+                <div style={{ fontSize: 13, color: '#a59eb0', marginTop: 2 }}>
+                  Lee tu mochila y materiales del suelo cercano ·{' '}
+                  <span style={{ color: nearCampfire ? '#f2c878' : '#7e788a' }}>
+                    {nearCampfire ? 'Hoguera activa' : 'Sin hoguera'}
+                  </span>
+                </div>
+              </div>
+
+              <button className="wax-seal-btn" onClick={onCloseModal} aria-label="Cerrar">
+                <WaxSealMoodle severity="seal" size={40}>
+                  <CloseSigil size={14} />
+                </WaxSealMoodle>
+              </button>
+            </div>
+
+            {/* Pestañas */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginTop: 12 }}>
+              <button
+                className={`talisman-btn ${craftTab === 'build' ? 'is-amber' : ''}`}
+                onClick={() => setCraftTab('build')}
+              >
+                Refugio
+              </button>
+              <button
+                className={`talisman-btn ${craftTab === 'edict' ? 'is-lunar' : ''}`}
+                onClick={() => setCraftTab('edict')}
+              >
+                Edictos
+              </button>
+              <button
+                className={`talisman-btn ${craftTab === 'craft' ? 'is-amber' : ''}`}
+                onClick={() => setCraftTab('craft')}
+              >
+                Oficios
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
+              {visibleRecipes.map(({ recipe, canCraft, ingredients }) => (
+                <div
+                  key={recipe.id}
+                  className="eclipse-item-row"
+                  style={{ flexDirection: 'column', alignItems: 'stretch', gap: 7 }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <strong style={{ fontSize: 15, color: '#f3e7cb', fontWeight: 600 }}>
+                      {recipe.name}
+                    </strong>
+                    <button
+                      className="eclipse-mini-btn"
+                      disabled={!canCraft}
+                      onClick={() => onExecuteRecipe(recipe.id)}
+                      style={{
+                        opacity: canCraft ? 1 : 0.38,
+                        borderColor: canCraft ? 'rgba(232, 206, 146, 0.78)' : undefined
+                      }}
+                    >
+                      {recipe.category === 'edict'
+                        ? 'Trazar'
+                        : recipe.category === 'build'
+                          ? 'Colocar'
+                          : 'Crear'}
+                    </button>
+                  </div>
+
+                  <div style={{ fontSize: 13, color: '#b4acc0', lineHeight: 1.3 }}>
+                    {recipe.description}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {ingredients.map((ing) => (
+                      <span
+                        key={ing.label}
+                        className="eclipse-tabular"
+                        style={{
+                          fontSize: 12,
+                          padding: '2px 7px',
+                          borderRadius: 2,
+                          background: 'rgba(0,0,0,0.35)',
+                          border: `1px solid ${
+                            ing.have >= ing.need
+                              ? 'rgba(203, 184, 136, 0.45)'
+                              : 'rgba(176, 54, 86, 0.45)'
+                          }`,
+                          color: ing.have >= ing.need ? '#e8d8ad' : '#d68295'
+                        }}
+                      >
+                        {ing.label}: {ing.have}/{ing.need}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODAL DE MOCHILA / COFRE */}
       {(modalMode === 'inventory' || modalMode === 'chest') && (
         <div
@@ -569,7 +782,7 @@ export function HudOverlay(props: HudProps) {
               maxWidth: 440,
               maxHeight: '84vh',
               overflowY: 'auto',
-              padding: '16px 18px 18px'
+              padding: '16px 18px 28px'
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
@@ -647,7 +860,9 @@ export function HudOverlay(props: HudProps) {
                           {it.healthRestore ? ` · +${it.healthRestore} salud` : ''}
                           {it.hungerRestore ? ` · -${it.hungerRestore} hambre` : ''}
                           {it.magicRestore ? ` · -${it.magicRestore} eclipse` : ''}
+                          {it.magicAdd ? ` · +${it.magicAdd} eclipse` : ''}
                           {it.energyRestore ? ` · +${it.energyRestore} aliento` : ''}
+                          {it.nightVisionMin ? ` · visión nocturna` : ''}
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: 6 }}>
@@ -690,7 +905,7 @@ export function HudOverlay(props: HudProps) {
             pointerEvents: 'auto'
           }}
         >
-          <div className="eclipse-parchment" style={{ width: '100%', maxWidth: 460, padding: '16px 18px' }}>
+          <div className="eclipse-parchment" style={{ width: '100%', maxWidth: 460, padding: '16px 18px 20px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div className="eclipse-font-display gold-ink" style={{ fontSize: 14, fontWeight: 700 }}>
                 {dialogueSpeaker}
