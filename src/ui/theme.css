@@ -76,7 +76,6 @@
   --hud-glow: rgba(196, 42, 76, 0.36);
 }
 
-/* Hilos mágicos que se dibujan solos al montarse */
 @keyframes ink-draw-in {
   from {
     stroke-dashoffset: 340;
@@ -105,6 +104,7 @@
 }
 
 .orbital-ring-spin {
+  transform-box: fill-box;
   transform-origin: center;
   animation: slow-orbit-spin 18s linear infinite;
 }
@@ -269,7 +269,7 @@
   pointer-events: none;
 }
 
-/* Medallón circular central de Acción Contextual */
+/* Medallón circular central unificado (Combate + Tala + Minería + Interacción) */
 .action-medallion-btn {
   position: absolute;
   left: 158px;
@@ -307,16 +307,24 @@
     inset 0 0 14px rgba(196, 118, 255, 0.2);
 }
 
+.action-medallion-btn.is-combat {
+  border-color: rgba(236, 84, 118, 0.95);
+  background: radial-gradient(circle at 36% 28%, rgba(84, 18, 36, 0.96) 0%, rgba(22, 5, 11, 0.98) 100%);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.86),
+    0 0 24px rgba(206, 44, 82, 0.54),
+    inset 0 0 14px rgba(242, 102, 134, 0.24);
+}
+
 .action-medallion-btn.is-ready:active {
   transform: scale(0.93);
 }
 
-/* Cinta flotante con el nombre de la acción activa */
 .action-ribbon {
   position: absolute;
   right: 4px;
   bottom: -2px;
-  max-width: 146px;
+  max-width: 152px;
   padding: 3px 12px;
   background: linear-gradient(90deg, transparent 0%, rgba(10, 8, 16, 0.94) 16%, rgba(10, 8, 16, 0.94) 84%, transparent 100%);
   border-top: 1px solid rgba(226, 206, 158, 0.45);
@@ -336,12 +344,17 @@
   animation: wax-stamp-in 0.24s ease-out both;
 }
 
-/* Botones contextuales que florecen encima del abanico (Ataque / Atrancar) */
+.action-ribbon.is-combat {
+  border-top-color: rgba(236, 88, 122, 0.65);
+  border-bottom-color: rgba(236, 88, 122, 0.35);
+  color: #ffdce4;
+}
+
 .orbital-bloom-btn {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 36px;
+  height: 34px;
   padding: 0 14px 0 10px;
   border-radius: 20px;
   font-family: var(--font-display);
@@ -357,13 +370,6 @@
 
 .orbital-bloom-btn:active {
   transform: scale(0.94);
-}
-
-.orbital-bloom-btn.is-crimson {
-  background: radial-gradient(circle at 25% 30%, rgba(86, 18, 38, 0.96) 0%, rgba(28, 6, 14, 0.98) 100%);
-  border: 1px solid rgba(224, 86, 118, 0.88);
-  color: #fde0e6;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.72), 0 0 16px rgba(176, 36, 68, 0.45);
 }
 
 .orbital-bloom-btn.is-amber {
@@ -492,7 +498,6 @@
   animation: crack-pulse 1.9s ease-in-out infinite;
 }
 
-/* Astrolabio izquierdo con resonancia al terreno */
 .astrolabe-base {
   position: relative;
   width: 116px;
