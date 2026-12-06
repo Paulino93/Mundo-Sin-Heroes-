@@ -104,7 +104,7 @@
 }
 
 .orbital-ring-spin {
-  transform-box: fill-box;
+  transform-box: view-box;
   transform-origin: center;
   animation: slow-orbit-spin 18s linear infinite;
 }
