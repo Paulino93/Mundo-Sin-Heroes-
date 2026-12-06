@@ -14,11 +14,13 @@ import { EntityManager } from './engine/entities';
 import { getRockVariant } from './engine/sprites';
 import {
   advanceMacroDay,
+  applyPurchaseFromRegion,
   applyTradeImpactToRegion,
   clearMacroState,
   createInitialMacroState,
   getRegionAtChunk,
   getRegionById,
+  getRegionMurmur,
   getRegionWorldCenter,
   getSellPriceInRegion,
   loadMacroState,
@@ -197,7 +199,7 @@ export default function App() {
   const [dialogueState, setDialogueState] = useState({ speaker: '', text: '' });
   const [tradeState, setTradeState] = useState<{ npcName: string; regionId: string } | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(
-    'Abre el Códice arriba a la izquierda para ver los asentamientos'
+    'Valceniza, Oromuerto y el Peaje crecen a pueblos reales'
   );
 
   const modalModeRef = useRef(modalMode);
@@ -305,22 +307,25 @@ export default function App() {
       };
     }
 
+    let closestNpc: { e: (typeof entitiesRef.current.entities)[number]; d: number } | null = null;
     for (const e of entitiesRef.current.entities) {
-      if (e.kind === 'villager' || e.kind === 'merchant') {
+      if (e.kind === 'villager' || e.kind === 'merchant' || e.kind === 'guard') {
         const d = Math.hypot(e.x - player.x, e.y - player.y);
-        if (d <= 2.3) {
-          return {
-            tx: Math.floor(e.x),
-            ty: Math.floor(e.y),
-            type: 'talk',
-            label:
-              e.kind === 'merchant'
-                ? `Trocar: ${e.name.split(',')[0]}`
-                : `Hablar: ${e.name.split(',')[0]}`,
-            entityId: e.id
-          };
+        if (d <= 2.35 && (!closestNpc || d < closestNpc.d)) {
+          closestNpc = { e, d };
         }
       }
+    }
+    if (closestNpc) {
+      const npc = closestNpc.e;
+      const shortName = npc.name.split(',')[0];
+      return {
+        tx: Math.floor(npc.x),
+        ty: Math.floor(npc.y),
+        type: 'talk',
+        label: npc.kind === 'merchant' ? `Trocar: ${shortName}` : `Hablar: ${shortName}`,
+        entityId: npc.id
+      };
     }
 
     const ptx = Math.floor(player.x);
@@ -454,7 +459,7 @@ export default function App() {
 
     let hitSomething = false;
     for (const e of [...entitiesRef.current.entities]) {
-      if (e.kind === 'villager' || e.kind === 'merchant') continue;
+      if (e.kind === 'villager' || e.kind === 'merchant' || e.kind === 'guard') continue;
       const dx = e.x - p.x;
       const dy = e.y - p.y;
       const d = Math.hypot(dx, dy);
@@ -523,11 +528,26 @@ export default function App() {
   };
 
   const handleBuyOffer = (offer: TradeOffer) => {
+    if (!tradeState) return;
+    const region = getRegionById(macroRef.current, tradeState.regionId);
+    if (!region) return;
     const p = stateRef.current.player;
+
+    if (offer.stock <= 0) {
+      notify('No quedan existencias en el puesto hoy');
+      return;
+    }
     if (countCoins(p.inventory) < offer.buyPrice) {
       notify('No llevas suficientes monedas imperiales');
       return;
     }
+
+    const ok = applyPurchaseFromRegion(region, offer.item.id, offer.buyPrice);
+    if (!ok) {
+      notify('Ese artículo se agotó');
+      return;
+    }
+
     const { next } = removeQtyFromList(p.inventory, 'coins', offer.buyPrice);
     p.inventory = addItemToList(next, { ...offer.item, qty: 1 }, 1);
     notify(`Compraste ${offer.item.name} (-${offer.buyPrice} monedas)`);
@@ -544,6 +564,11 @@ export default function App() {
     if (!existing) return;
 
     const { price } = getSellPriceInRegion(existing, region);
+    if (region.coins < price) {
+      notify(`Las arcas de ${region.name} no alcanzan para pagar ${price} monedas`);
+      return;
+    }
+
     const { next, removed } = removeQtyFromList(p.inventory, itemId, 1);
     if (!removed) return;
 
@@ -553,7 +578,7 @@ export default function App() {
       price
     );
 
-    const impactMsg = applyTradeImpactToRegion(region, removed);
+    const impactMsg = applyTradeImpactToRegion(region, removed, price);
     notify(impactMsg ?? `Vendiste ${removed.name} (+${price} monedas)`);
     persistAll();
     setHudTick((t) => t + 1);
@@ -665,14 +690,30 @@ export default function App() {
       const npc = entitiesRef.current.entities.find((e) => e.id === action.entityId);
       if (!npc) return;
 
+      const hour = (snap.minutesOfDay / 60) % 24;
+      const isNightClosed = hour >= 21 || hour < 6;
+
       if (npc.kind === 'merchant' && npc.regionId) {
+        if (isNightClosed) {
+          setDialogueState({
+            speaker: npc.name,
+            text: 'El puesto está recogido hasta el alba (06:00). Puedes descansar junto a la hoguera de la plaza y volver cuando salga el sol.'
+          });
+          setModalMode('dialogue');
+          return;
+        }
         setTradeState({ npcName: npc.name, regionId: npc.regionId });
         setModalMode('trade');
         return;
       }
 
-      let text = npc.dialogue ?? 'Los caminos están silenciosos.';
-      if (!npc.gaveGift) {
+      const c = worldToChunk(npc.x, npc.y);
+      const reg = getRegionAtChunk(c.cx, c.cy, macroRef.current);
+      let text =
+        npc.dialogue ??
+        getRegionMurmur(reg, npc.role, isNightClosed, Math.floor(snap.totalMinutes + npc.x));
+
+      if (npc.id === 'villager_maren' && !npc.gaveGift) {
         npc.gaveGift = true;
         p.inventory = addItemToList(p.inventory, {
           id: 'bandage_linen',
@@ -1008,7 +1049,7 @@ export default function App() {
           p.health = Math.max(0, p.health - dt * 2.5);
         }
 
-        entMgr.update(dt, timeSec, world, p, macroRef.current, {
+        entMgr.update(dt, timeSec, snap.minutesOfDay, world, p, macroRef.current, {
           onPlayerHit: (dmg, sourceName) => {
             p.health = Math.max(0, p.health - dmg);
             attackArcsRef.current.push({
@@ -1048,6 +1089,31 @@ export default function App() {
                   };
             world.dropGroundItem(Math.floor(entity.x), Math.floor(entity.y), loot);
             notify(`${entity.name} cayó ante tus defensas`);
+          },
+          onGuardStrike: (guard, target, killed) => {
+            attackArcsRef.current.push({
+              x: guard.x,
+              y: guard.y,
+              angle: Math.atan2(target.y - guard.y, target.x - guard.x),
+              life: 0.2,
+              maxLife: 0.2,
+              color: '#d4e4f7'
+            });
+            if (killed) {
+              const loot =
+                target.kind === 'stalker'
+                  ? { ...ITEM_TEMPLATES.eclipse_shard, qty: 1 }
+                  : {
+                      id: 'bandage_linen',
+                      name: 'Vendaje de lino',
+                      weight: 0.2,
+                      kind: 'herb' as const,
+                      healthRestore: 32,
+                      qty: 1
+                    };
+              world.dropGroundItem(Math.floor(target.x), Math.floor(target.y), loot);
+              notify(`${guard.name} abatió a ${target.name}`);
+            }
           }
         });
 
@@ -1108,6 +1174,7 @@ export default function App() {
         p,
         walkPhaseRef.current,
         entMgr.entities,
+        macroRef.current,
         visibleRef.current,
         ripplesRef.current,
         attackArcsRef.current,
@@ -1256,7 +1323,7 @@ export default function App() {
     snap.player.health = Math.min(100, snap.player.health + (nearFire ? 16 : 8));
     worldRef.current.tickActiveWorld(snap.totalMinutes);
     syncMacroAndDiscovery();
-    notify(nearFire ? 'Descansaste 2h junto al calor de la hoguera' : 'Descansaste 2 horas');
+    notify(nearFire ? 'Descansaste 2h junto al calor del fuego' : 'Descansaste 2 horas');
     persistAll();
     setHudTick((t) => t + 1);
   };
@@ -1304,7 +1371,9 @@ export default function App() {
   const activeChestItems = modalMode === 'chest' ? (getActiveChestTile()?.items ?? []) : [];
   const nearCampfire = world.hasLitCampfireNear(p.x, p.y);
   const isSilenced = world.isSilencedAt(p.x, p.y);
-  const isChased = entitiesRef.current.entities.some((e) => e.aiState === 'chase');
+  const isChased = entitiesRef.current.entities.some(
+    (e) => (e.kind === 'bandit' || e.kind === 'stalker') && e.aiState === 'chase'
+  );
   const nightVisionActive = p.nightVisionUntilMin > snap.totalMinutes;
   const canBarricadeDoor =
     modalMode === 'none' &&
