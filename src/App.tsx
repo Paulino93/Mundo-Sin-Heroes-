@@ -137,6 +137,7 @@ export default function App() {
   const visibleRef = useRef<Set<string>>(new Set());
   const lastVisRef = useRef({ x: -999, y: -999, angle: -999, force: true });
   const activeChestPosRef = useRef<{ tx: number; ty: number } | null>(null);
+  const nearbyActionRef = useRef<NearbyAction | null>(null);
 
   const [hudTick, setHudTick] = useState(0);
   const [fps, setFps] = useState(0);
@@ -147,7 +148,7 @@ export default function App() {
   );
   const [dialogueState, setDialogueState] = useState({ speaker: '', text: '' });
   const [statusMessage, setStatusMessage] = useState<string | null>(
-    'Explora las vetas de pedernal, hierro y obsidiana'
+    'La Corona del Eclipse responde a tu entorno'
   );
 
   const modalModeRef = useRef(modalMode);
@@ -734,6 +735,7 @@ export default function App() {
 
     let lastTime = performance.now();
     let hudAccum = 0;
+    let actionAccum = 0;
     let saveAccum = 0;
     let frames = 0;
     let fpsTimer = performance.now();
@@ -933,6 +935,23 @@ export default function App() {
         lv.force = false;
       }
 
+      // Actualizar objetivo del Hilo de Enlace con agilidad (~6 veces por segundo)
+      actionAccum += dt;
+      if (actionAccum >= 0.16) {
+        actionAccum = 0;
+        const found = findNearbyAction(p);
+        const prev = nearbyActionRef.current;
+        const changed =
+          prev?.type !== found?.type ||
+          prev?.tx !== found?.tx ||
+          prev?.ty !== found?.ty ||
+          prev?.label !== found?.label;
+        nearbyActionRef.current = found;
+        if (changed) {
+          setNearbyAction(found);
+        }
+      }
+
       renderGame(
         ctx,
         window.innerWidth,
@@ -944,6 +963,8 @@ export default function App() {
         visibleRef.current,
         ripplesRef.current,
         attackArcsRef.current,
+        nearbyActionRef.current,
+        modalModeRef.current === 'none',
         snap.minutesOfDay,
         snap.totalMinutes,
         timeSec
@@ -953,7 +974,6 @@ export default function App() {
       if (hudAccum >= 0.4) {
         hudAccum = 0;
         world.tickActiveWorld(snap.totalMinutes);
-        setNearbyAction(findNearbyAction(p));
         setHostileNear(entMgr.findClosestHostile(p.x, p.y, 2.8) !== null);
         setHudTick((t) => t + 1);
       }
@@ -1114,6 +1134,8 @@ export default function App() {
     }
     stateRef.current = createInitialSnapshot();
     lastVisRef.current.force = true;
+    nearbyActionRef.current = null;
+    setNearbyAction(null);
     setModalMode('none');
     notify('Nueva crónica sellada');
     setHudTick((t) => t + 1);
@@ -1124,9 +1146,11 @@ export default function App() {
   const p = snap.player;
   const world = worldRef.current;
   const chunkCoord = worldToChunk(p.x, p.y);
+  const standingGround = world.getTileIfLoaded(Math.floor(p.x), Math.floor(p.y))?.ground ?? 'grass';
   const activeChestItems = modalMode === 'chest' ? (getActiveChestTile()?.items ?? []) : [];
   const nearCampfire = world.hasLitCampfireNear(p.x, p.y);
   const isSilenced = world.isSilencedAt(p.x, p.y);
+  const isChased = entitiesRef.current.entities.some((e) => e.aiState === 'chase');
   const nightVisionActive = p.nightVisionUntilMin > snap.totalMinutes;
   const canBarricadeDoor =
     modalMode === 'none' &&
@@ -1163,9 +1187,11 @@ export default function App() {
         chunkCoord={{ cx: chunkCoord.cx, cy: chunkCoord.cy }}
         loadedChunks={world.getLoadedChunkCount()}
         player={p}
+        standingGround={standingGround}
         currentWeight={calcWeight(p.inventory)}
         nearbyAction={nearbyAction}
         hostileNear={hostileNear}
+        isChased={isChased}
         canBarricadeDoor={canBarricadeDoor}
         nearCampfire={nearCampfire}
         isSilenced={isSilenced}
