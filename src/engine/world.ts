@@ -1,7 +1,14 @@
-import type { Chunk, Item, Tile } from './types';
+import type { Chunk, Item, Tile, TileEdictType, TileObjectType } from './types';
 
 export const CHUNK_SIZE = 16;
-const STORAGE_PREFIX = 'emsh_v03_chunk_';
+const STORAGE_PREFIX = 'emsh_v04_chunk_';
+
+export interface ActiveFeature {
+  tx: number;
+  ty: number;
+  obj: TileObjectType;
+  edict: TileEdictType;
+}
 
 export function chunkKey(cx: number, cy: number): string {
   return `${cx},${cy}`;
@@ -57,6 +64,8 @@ function starterChestItems(): Item[] {
     { id: 'calm_herb', name: 'Salvia cenicienta', weight: 0.2, kind: 'herb', magicRestore: 35, qty: 2 },
     { id: 'tonic', name: 'Infusión amarga', weight: 0.5, kind: 'herb', energyRestore: 30, qty: 1 },
     { id: 'knife', name: 'Cuchillo oxidado', weight: 0.6, kind: 'tool', qty: 1 },
+    { id: 'ash', name: 'Ceniza fina', weight: 0.15, kind: 'material', qty: 3 },
+    { id: 'eclipse_shard', name: 'Esquirla del Eclipse', weight: 0.3, kind: 'material', qty: 1 },
     { id: 'coins', name: 'Monedas imperiales', weight: 0.1, kind: 'misc', qty: 7 }
   ];
 }
@@ -69,7 +78,6 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
       const wx = cx * CHUNK_SIZE + lx;
       const wy = cy * CHUNK_SIZE + ly;
 
-      // Ruido continuo para lagos coherentes y masas de bosque
       const elevation = fbm(wx * 0.068, wy * 0.068, 41);
       const forest = fbm(wx * 0.105, wy * 0.105, 317);
       const r1 = hash2D(wx, wy);
@@ -78,18 +86,18 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
       let ground: Tile['ground'] = 'grass';
       let obj: Tile['obj'] = 'none';
       let hasBerries: boolean | undefined;
+      let hp: number | undefined;
 
       const roadOffset = Math.round(Math.sin(wy * 0.12) * 2.6);
       const isRoad = Math.abs(wx - (7 + roadOffset)) === 0;
 
       if (elevation < 0.265) {
-        // Lago real (cuerpo de agua continuo)
         ground = isRoad ? 'wood_floor' : 'water';
       } else if (elevation < 0.315) {
-        // Orilla húmeda del lago
         ground = 'dirt';
-        if (!isRoad && r1 > 0.93) {
+        if (!isRoad && r1 > 0.92) {
           obj = 'rock';
+          hp = 3;
         } else if (!isRoad && r1 < 0.05) {
           obj = 'bush';
           hasBerries = r2 > 0.45;
@@ -97,15 +105,16 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
       } else if (isRoad) {
         ground = 'dirt';
       } else {
-        // Prado y arboledas agrupadas
         const treeThreshold = forest > 0.56 ? 0.77 : 0.945;
         if (r1 > treeThreshold && r2 < 0.78) {
           obj = 'tree';
+          hp = 3;
         } else if (r1 > 0.72 && r1 <= 0.765 && r2 > 0.58) {
           obj = 'bush';
           hasBerries = true;
-        } else if (r1 < 0.032 && r2 > 0.65) {
+        } else if (r1 < 0.036 && r2 > 0.62) {
           obj = 'rock';
+          hp = 3;
         } else if (r1 > 0.9965 && (cx !== 0 || cy !== 0)) {
           ground = 'stone_floor';
           obj = 'rift';
@@ -115,28 +124,29 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
       tiles[ly * CHUNK_SIZE + lx] = {
         ground,
         obj,
+        hp,
         hasBerries,
         explored: false
       };
     }
   }
 
-  // Chunk inicial (0,0): Cabaña habitable + claro seguro + grieta arcana al este
+  // Chunk inicial (0,0)
   if (cx === 0 && cy === 0) {
     for (let ly = 2; ly <= 14; ly++) {
       for (let lx = 2; lx <= 14; lx++) {
         const idx = ly * CHUNK_SIZE + lx;
         tiles[idx].ground = 'grass';
         tiles[idx].obj = 'none';
+        tiles[idx].hp = undefined;
       }
     }
 
-    // Sendero principal desde la puerta hacia el sur
     for (let ly = 9; ly < CHUNK_SIZE; ly++) {
       tiles[ly * CHUNK_SIZE + 7].ground = 'dirt';
     }
 
-    // Estructura de la cabaña (x: 4..10, y: 4..9)
+    // Cabaña inicial (x: 4..10, y: 4..9)
     for (let ly = 4; ly <= 9; ly++) {
       for (let lx = 4; lx <= 10; lx++) {
         const idx = ly * CHUNK_SIZE + lx;
@@ -145,25 +155,38 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
         tiles[idx].roomId = 1;
         if (isBorder) {
           tiles[idx].obj = 'wall';
+          tiles[idx].hp = 6;
         }
       }
     }
 
     tiles[9 * CHUNK_SIZE + 7].obj = 'door_closed';
+    tiles[9 * CHUNK_SIZE + 7].hp = 4;
     tiles[5 * CHUNK_SIZE + 5].obj = 'chest';
     tiles[5 * CHUNK_SIZE + 5].items = starterChestItems();
 
-    // Arbustos y arboleda cercana
+    // Recursos cercanos para probar tala, picado y hongos
     tiles[11 * CHUNK_SIZE + 4].obj = 'bush';
     tiles[11 * CHUNK_SIZE + 4].hasBerries = true;
     tiles[12 * CHUNK_SIZE + 5].obj = 'bush';
     tiles[12 * CHUNK_SIZE + 5].hasBerries = true;
-    tiles[6 * CHUNK_SIZE + 2].obj = 'tree';
-    tiles[8 * CHUNK_SIZE + 2].obj = 'tree';
-    tiles[4 * CHUNK_SIZE + 12].obj = 'tree';
-    tiles[3 * CHUNK_SIZE + 11].obj = 'tree';
 
-    // Grieta de magia inestable sobre losa de piedra al este
+    tiles[6 * CHUNK_SIZE + 2].obj = 'tree';
+    tiles[6 * CHUNK_SIZE + 2].hp = 3;
+    tiles[8 * CHUNK_SIZE + 2].obj = 'tree';
+    tiles[8 * CHUNK_SIZE + 2].hp = 3;
+    tiles[4 * CHUNK_SIZE + 12].obj = 'tree';
+    tiles[4 * CHUNK_SIZE + 12].hp = 3;
+    tiles[3 * CHUNK_SIZE + 11].obj = 'tree';
+    tiles[3 * CHUNK_SIZE + 11].hp = 3;
+
+    // Rocas cercanas y un tocón viejo con hongos lívidos
+    tiles[10 * CHUNK_SIZE + 11].obj = 'rock';
+    tiles[10 * CHUNK_SIZE + 11].hp = 3;
+    tiles[12 * CHUNK_SIZE + 10].obj = 'stump';
+    tiles[12 * CHUNK_SIZE + 10].hasMushrooms = true;
+
+    // Grieta arcana al este
     tiles[11 * CHUNK_SIZE + 13].ground = 'stone_floor';
     tiles[11 * CHUNK_SIZE + 13].obj = 'rift';
   }
@@ -204,17 +227,213 @@ export class WorldManager {
     }
   }
 
+  // Evaluación diferida al regresar a un chunk horas después
   private applyLazyEvaluation(chunk: Chunk, currentMinutes: number) {
     const elapsed = currentMinutes - chunk.lastVisitedMin;
-    if (elapsed >= 360) {
-      for (const tile of chunk.tiles) {
+    let changed = false;
+
+    for (let i = 0; i < chunk.tiles.length; i++) {
+      const tile = chunk.tiles[i];
+
+      if (elapsed >= 360) {
         if (tile.obj === 'bush' && !tile.hasBerries) {
           tile.hasBerries = true;
+          changed = true;
+        }
+        if (tile.obj === 'stump' && !tile.hasMushrooms) {
+          if (hash2D(chunk.cx * 31 + i, Math.floor(currentMinutes)) > 0.25) {
+            tile.hasMushrooms = true;
+            changed = true;
+          }
         }
       }
+
+      if (
+        (tile.obj === 'campfire' || tile.obj === 'brazier') &&
+        tile.burnUntilMin !== undefined &&
+        currentMinutes >= tile.burnUntilMin
+      ) {
+        tile.obj = 'campfire_out';
+        tile.burnUntilMin = undefined;
+        changed = true;
+      }
+
+      if (
+        tile.edict &&
+        tile.edict !== 'none' &&
+        tile.edictUntilMin !== undefined &&
+        currentMinutes >= tile.edictUntilMin
+      ) {
+        tile.edict = 'none';
+        tile.edictUntilMin = undefined;
+        changed = true;
+      }
+    }
+
+    if (changed) {
       this.dirty.add(chunkKey(chunk.cx, chunk.cy));
     }
     chunk.lastVisitedMin = currentMinutes;
+  }
+
+  // Actualiza hogueras, braseros y edictos expirados en los chunks activos
+  tickActiveWorld(currentMinutes: number) {
+    for (const [key, chunk] of this.active.entries()) {
+      let changed = false;
+      for (const tile of chunk.tiles) {
+        if (
+          (tile.obj === 'campfire' || tile.obj === 'brazier') &&
+          tile.burnUntilMin !== undefined &&
+          currentMinutes >= tile.burnUntilMin
+        ) {
+          tile.obj = 'campfire_out';
+          tile.burnUntilMin = undefined;
+          changed = true;
+        }
+        if (
+          tile.edict &&
+          tile.edict !== 'none' &&
+          tile.edictUntilMin !== undefined &&
+          currentMinutes >= tile.edictUntilMin
+        ) {
+          tile.edict = 'none';
+          tile.edictUntilMin = undefined;
+          changed = true;
+        }
+      }
+      if (changed) this.dirty.add(key);
+    }
+  }
+
+  getActiveFeatures(): ActiveFeature[] {
+    const list: ActiveFeature[] = [];
+    for (const chunk of this.active.values()) {
+      for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          const tile = chunk.tiles[ly * CHUNK_SIZE + lx];
+          const hasSpecialObj =
+            tile.obj === 'campfire' || tile.obj === 'brazier' || tile.obj === 'stakes';
+          const hasEdict = Boolean(tile.edict && tile.edict !== 'none');
+          if (hasSpecialObj || hasEdict) {
+            list.push({
+              tx: chunk.cx * CHUNK_SIZE + lx,
+              ty: chunk.cy * CHUNK_SIZE + ly,
+              obj: tile.obj,
+              edict: tile.edict ?? 'none'
+            });
+          }
+        }
+      }
+    }
+    return list;
+  }
+
+  isSilencedAt(wx: number, wy: number): boolean {
+    const ptx = Math.floor(wx);
+    const pty = Math.floor(wy);
+    for (let oy = -4; oy <= 4; oy++) {
+      for (let ox = -4; ox <= 4; ox++) {
+        const tx = ptx + ox;
+        const ty = pty + oy;
+        const tile = this.getTileIfLoaded(tx, ty);
+        if (tile?.edict === 'silence') {
+          if (Math.hypot(tx + 0.5 - wx, ty + 0.5 - wy) <= 3.6) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  hasLitCampfireNear(wx: number, wy: number, radius = 2.6): boolean {
+    const ptx = Math.floor(wx);
+    const pty = Math.floor(wy);
+    const r = Math.ceil(radius);
+    for (let oy = -r; oy <= r; oy++) {
+      for (let ox = -r; ox <= r; ox++) {
+        const tx = ptx + ox;
+        const ty = pty + oy;
+        const tile = this.getTileIfLoaded(tx, ty);
+        if (tile?.obj === 'campfire') {
+          if (Math.hypot(tx + 0.5 - wx, ty + 0.5 - wy) <= radius) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  dropGroundItem(tx: number, ty: number, incoming: Item) {
+    const tile = this.getTileIfLoaded(tx, ty);
+    if (!tile) return;
+    if (!tile.groundItems) tile.groundItems = [];
+    const existing = tile.groundItems.find((i) => i.id === incoming.id);
+    if (existing) {
+      existing.qty += incoming.qty;
+    } else {
+      tile.groundItems.push({ ...incoming });
+    }
+    this.markDirty(tx, ty);
+  }
+
+  countGroundItemsNear(wx: number, wy: number, radius: number, itemId: string): number {
+    const ptx = Math.floor(wx);
+    const pty = Math.floor(wy);
+    const r = Math.ceil(radius);
+    let total = 0;
+
+    for (let oy = -r; oy <= r; oy++) {
+      for (let ox = -r; ox <= r; ox++) {
+        const tx = ptx + ox;
+        const ty = pty + oy;
+        if (Math.hypot(tx + 0.5 - wx, ty + 0.5 - wy) > radius) continue;
+        const tile = this.getTileIfLoaded(tx, ty);
+        if (!tile?.groundItems) continue;
+        for (const it of tile.groundItems) {
+          if (it.id === itemId) total += it.qty;
+        }
+      }
+    }
+    return total;
+  }
+
+  consumeGroundItemsNear(wx: number, wy: number, radius: number, itemId: string, needed: number): number {
+    let remaining = needed;
+    const ptx = Math.floor(wx);
+    const pty = Math.floor(wy);
+    const r = Math.ceil(radius);
+
+    for (let oy = -r; oy <= r && remaining > 0; oy++) {
+      for (let ox = -r; ox <= r && remaining > 0; ox++) {
+        const tx = ptx + ox;
+        const ty = pty + oy;
+        if (Math.hypot(tx + 0.5 - wx, ty + 0.5 - wy) > radius) continue;
+        const tile = this.getTileIfLoaded(tx, ty);
+        if (!tile?.groundItems) continue;
+
+        const nextList: Item[] = [];
+        let touched = false;
+        for (const it of tile.groundItems) {
+          if (it.id === itemId && remaining > 0) {
+            const take = Math.min(it.qty, remaining);
+            remaining -= take;
+            touched = true;
+            if (it.qty - take > 0) {
+              nextList.push({ ...it, qty: it.qty - take });
+            }
+          } else {
+            nextList.push(it);
+          }
+        }
+        if (touched) {
+          tile.groundItems = nextList.length > 0 ? nextList : undefined;
+          this.markDirty(tx, ty);
+        }
+      }
+    }
+    return remaining;
   }
 
   private loadOrCreate(cx: number, cy: number, currentMinutes: number): Chunk {
@@ -267,10 +486,13 @@ export class WorldManager {
     if (tile.ground === 'water') return true;
     return (
       tile.obj === 'wall' ||
+      tile.obj === 'wood_wall' ||
       tile.obj === 'door_closed' ||
       tile.obj === 'tree' ||
       tile.obj === 'chest' ||
-      tile.obj === 'rock'
+      tile.obj === 'rock' ||
+      tile.obj === 'campfire' ||
+      tile.obj === 'brazier'
     );
   }
 
