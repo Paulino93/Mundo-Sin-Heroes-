@@ -28,6 +28,24 @@ export const ITEM_TEMPLATES: Record<string, Omit<Item, 'qty'>> = {
     weight: 1.2,
     kind: 'material'
   },
+  flint: {
+    id: 'flint',
+    name: 'Pedernal',
+    weight: 0.4,
+    kind: 'material'
+  },
+  iron_ore: {
+    id: 'iron_ore',
+    name: 'Mena de hierro',
+    weight: 1.0,
+    kind: 'material'
+  },
+  obsidian_shard: {
+    id: 'obsidian_shard',
+    name: 'Obsidiana',
+    weight: 0.6,
+    kind: 'material'
+  },
   ash: {
     id: 'ash',
     name: 'Ceniza fina',
@@ -58,16 +76,36 @@ export const ITEM_TEMPLATES: Record<string, Omit<Item, 'qty'>> = {
     healthRestore: 16,
     energyRestore: 15
   },
+  obsidian_salt: {
+    id: 'obsidian_salt',
+    name: 'Sal de obsidiana',
+    weight: 0.2,
+    kind: 'herb',
+    magicRestore: 60,
+    healthRestore: 14
+  },
   stone_axe: {
     id: 'stone_axe',
     name: 'Hacha tosca',
     weight: 1.4,
     kind: 'tool'
+  },
+  iron_pick: {
+    id: 'iron_pick',
+    name: 'Pico de hierro',
+    weight: 1.7,
+    kind: 'tool'
+  },
+  obsidian_blade: {
+    id: 'obsidian_blade',
+    name: 'Hoja de obsidiana',
+    weight: 0.9,
+    kind: 'tool'
   }
 };
 
 export const RECIPES: Recipe[] = [
-  // Oficios y cocina
+  // Oficios, forja y alquimia
   {
     id: 'craft_axe',
     name: 'Hacha tosca',
@@ -78,6 +116,41 @@ export const RECIPES: Recipe[] = [
       { itemId: 'stone_chunk', label: 'Piedra', qty: 1 }
     ],
     outputItem: ITEM_TEMPLATES.stone_axe
+  },
+  {
+    id: 'craft_iron_pick',
+    name: 'Pico de hierro',
+    category: 'craft',
+    description: 'Requiere hoguera para forjar. Rompe cualquier roca o veta de un solo golpe.',
+    requiresCampfire: true,
+    ingredients: [
+      { itemId: 'iron_ore', label: 'Hierro', qty: 2 },
+      { itemId: 'wood_log', label: 'Tronco', qty: 1 }
+    ],
+    outputItem: ITEM_TEMPLATES.iron_pick
+  },
+  {
+    id: 'craft_obsidian_blade',
+    name: 'Hoja de obsidiana',
+    category: 'craft',
+    description: 'Filo volcánico letal; inflige daño crítico contra Acechadores del Eclipse.',
+    ingredients: [
+      { itemId: 'obsidian_shard', label: 'Obsidiana', qty: 2 },
+      { itemId: 'flint', label: 'Pedernal', qty: 1 },
+      { itemId: 'wood_log', label: 'Tronco', qty: 1 }
+    ],
+    outputItem: ITEM_TEMPLATES.obsidian_blade
+  },
+  {
+    id: 'craft_obsidian_salt',
+    name: 'Sal de obsidiana',
+    category: 'craft',
+    description: 'Polvo alquímico que absorbe la saturación del Eclipse (-60) y cierra heridas.',
+    ingredients: [
+      { itemId: 'obsidian_shard', label: 'Obsidiana', qty: 1 },
+      { itemId: 'ash', label: 'Ceniza', qty: 1 }
+    ],
+    outputItem: ITEM_TEMPLATES.obsidian_salt
   },
   {
     id: 'cook_berries',
@@ -99,6 +172,17 @@ export const RECIPES: Recipe[] = [
   },
 
   // Fuego y refugio
+  {
+    id: 'build_campfire_flint',
+    name: 'Hoguera rápida (pedernal)',
+    category: 'build',
+    description: 'Enciende una hoguera con menos leña usando chispas de pedernal.',
+    ingredients: [
+      { itemId: 'wood_log', label: 'Tronco', qty: 1 },
+      { itemId: 'flint', label: 'Pedernal', qty: 1 }
+    ],
+    buildObj: 'campfire'
+  },
   {
     id: 'build_campfire',
     name: 'Hoguera de leña',
@@ -162,7 +246,7 @@ export const RECIPES: Recipe[] = [
     buildObj: 'stakes'
   },
 
-  // Edictos en el suelo (magia arquitectónica)
+  // Edictos en el suelo
   {
     id: 'edict_silence',
     name: 'Edicto de Silencio',
@@ -224,7 +308,6 @@ export function canCraftRecipe(
   );
 }
 
-// Consume primero los materiales tirados en el suelo cercano y luego de la mochila
 export function consumeMaterials(
   ingredients: { itemId: string; qty: number }[],
   player: PlayerState,
