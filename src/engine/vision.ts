@@ -32,7 +32,12 @@ export function tileKey(tx: number, ty: number): string {
 function blocksSight(world: WorldManager, tx: number, ty: number): boolean {
   const tile = world.getTileIfLoaded(tx, ty);
   if (!tile) return false;
-  return tile.obj === 'wall' || tile.obj === 'door_closed' || tile.obj === 'tree';
+  return (
+    tile.obj === 'wall' ||
+    tile.obj === 'wood_wall' ||
+    tile.obj === 'door_closed' ||
+    tile.obj === 'tree'
+  );
 }
 
 function hasLineOfSight(
