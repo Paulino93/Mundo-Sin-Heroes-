@@ -78,8 +78,6 @@ function getFireflyVisibility(minutesOfDay: number): number {
   return 0.24;
 }
 
-/* ==================== ORILLAS ORGÁNICAS, TALUDES Y REDONDEO DE AGUA ==================== */
-
 function drawWaterShoreline(
   ctx: CanvasRenderingContext2D,
   sx: number,
@@ -292,8 +290,6 @@ function drawGrassOverDirt(
   if (sGrass) tuftEdge(sx, sy + hh, sx - hw, sy, 1, -1);
 }
 
-/* ==================== PUENTES ELEVADOS CON PILOTES Y BARANDILLAS ==================== */
-
 function drawBridgeRailingEdge(
   ctx: CanvasRenderingContext2D,
   x1: number,
@@ -406,99 +402,43 @@ function drawBridgeBaseAndBackRails(
   }
 }
 
-/* ==================== HILO MÁGICO DE ENLACE (MEDALLÓN <-> OBJETIVO) ==================== */
+/* ==================== ARO DISCRETO DE OBJETIVO (SIN HILO CRUZANDO PANTALLA) ==================== */
 
-function drawMagicalTether(
+function drawTargetRing(
   ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
   camX: number,
   camY: number,
   action: NearbyAction,
   entities: Entity[],
   timeSec: number
 ) {
-  let txScreen: number;
-  let tyScreen: number;
+  let sx: number;
+  let sy: number;
 
   if (action.entityId) {
     const ent = entities.find((e) => e.id === action.entityId);
     if (!ent) return;
     const iso = worldToIso(ent.x, ent.y);
-    txScreen = iso.x + camX;
-    tyScreen = iso.y + camY - 18;
+    sx = iso.x + camX;
+    sy = iso.y + camY;
   } else {
     const iso = worldToIso(action.tx + 0.5, action.ty + 0.5);
-    txScreen = iso.x + camX;
-    tyScreen = iso.y + camY - 8;
+    sx = iso.x + camX;
+    sy = iso.y + camY;
   }
 
-  // Centro exacto del Medallón de Acción en el Abanico Orbital (right:10 + 56, bottom:12 + 56)
-  const mx = width - 66;
-  const my = height - 68;
-
-  // Punto inicial en el borde del medallón hacia el objetivo
-  const ang = Math.atan2(tyScreen - my, txScreen - mx);
-  const x0 = mx + Math.cos(ang) * 38;
-  const y0 = my + Math.sin(ang) * 38;
-
-  const midX = (x0 + txScreen) * 0.5;
-  const midY = (y0 + tyScreen) * 0.5;
-  const sway = Math.sin(timeSec * 2.2) * 14;
-  const ctrlX = midX + Math.cos(ang + Math.PI / 2) * (24 + sway);
-  const ctrlY = midY + Math.sin(ang + Math.PI / 2) * (24 + sway);
-
+  const isCombat = action.type === 'attack';
   const isArcane = action.type === 'rift' || action.type === 'stump';
-  const strokeRgb = isArcane ? '204, 134, 255' : '236, 214, 156';
-  const coreHex = isArcane ? '#f3dcff' : '#fff4d4';
-  const pulse = 0.65 + Math.sin(timeSec * 3.8) * 0.25;
+  const rgb = isCombat ? '232, 74, 110' : isArcane ? '204, 134, 255' : '226, 206, 154';
+  const pulse = 0.55 + Math.sin(timeSec * 4.5) * 0.25;
 
   ctx.save();
-
-  // Sello delicado abrazando la casilla o personaje objetivo
-  ctx.strokeStyle = `rgba(${strokeRgb}, ${0.58 * pulse})`;
-  ctx.lineWidth = 1.3;
+  ctx.strokeStyle = `rgba(${rgb}, ${pulse})`;
+  ctx.lineWidth = isCombat ? 1.8 : 1.25;
+  ctx.setLineDash(isCombat ? [5, 3] : [4, 4]);
   ctx.beginPath();
-  ctx.ellipse(txScreen, tyScreen + 8, 22, 11, 0, 0, Math.PI * 2);
+  ctx.ellipse(sx, sy, isCombat ? 18 : 21, isCombat ? 9 : 10.5, 0, 0, Math.PI * 2);
   ctx.stroke();
-
-  // Halo suave del hilo mágico
-  ctx.strokeStyle = `rgba(${strokeRgb}, ${0.18 * pulse})`;
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(x0, y0);
-  ctx.quadraticCurveTo(ctrlX, ctrlY, txScreen, tyScreen);
-  ctx.stroke();
-
-  // Filamento central punteado que fluye en tinta viva
-  ctx.strokeStyle = `rgba(${strokeRgb}, ${0.68 * pulse})`;
-  ctx.lineWidth = 1.35;
-  ctx.setLineDash([7, 5]);
-  ctx.lineDashOffset = timeSec * 28;
-  ctx.beginPath();
-  ctx.moveTo(x0, y0);
-  ctx.quadraticCurveTo(ctrlX, ctrlY, txScreen, tyScreen);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // 3 motas de polvo mágico viajando del objetivo al medallón
-  for (let i = 0; i < 3; i++) {
-    const t = 1 - ((timeSec * 0.48 + i / 3) % 1);
-    const inv = 1 - t;
-    const px = inv * inv * x0 + 2 * inv * t * ctrlX + t * t * txScreen;
-    const py = inv * inv * y0 + 2 * inv * t * ctrlY + t * t * tyScreen;
-
-    ctx.fillStyle = `rgba(${strokeRgb}, 0.32)`;
-    ctx.beginPath();
-    ctx.arc(px, py, 5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = coreHex;
-    ctx.beginPath();
-    ctx.arc(px, py, 1.7, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
   ctx.restore();
 }
 
@@ -667,7 +607,7 @@ export function renderGame(
   ripples: NoiseRipple[],
   attackArcs: AttackArc[],
   nearbyAction: NearbyAction | null,
-  showTether: boolean,
+  showTargetRing: boolean,
   minutesOfDay: number,
   totalMinutes: number,
   timeSec: number
@@ -1067,6 +1007,11 @@ export function renderGame(
     }
   }
 
+  // Aro discreto en el suelo bajo el objetivo activo (sin hilo dorado)
+  if (showTargetRing && nearbyAction && player.health > 0) {
+    drawTargetRing(ctx, camX, camY, nearbyAction, entities, timeSec);
+  }
+
   // 2. Entidades vivas
   for (const e of entities) {
     const etx = Math.floor(e.x);
@@ -1365,11 +1310,6 @@ export function renderGame(
         ctx.fill();
       }
     }
-  }
-
-  // 7. Hilo de Enlace mágico hacia el objetivo activo (por encima de la oscuridad)
-  if (showTether && nearbyAction && player.health > 0) {
-    drawMagicalTether(ctx, width, height, camX, camY, nearbyAction, entities, timeSec);
   }
 
   // Siluetas reveladas por el Edicto de Vigía
