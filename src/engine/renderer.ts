@@ -7,7 +7,8 @@ import type {
   Tile,
   TileEdictType
 } from './types';
-import type { WorldManager } from './world';
+import { worldToChunk, type WorldManager } from './world';
+import { getRegionAtChunk, type MacroState } from './macro';
 import { CONE_HALF_ANGLE, TILE_H, TILE_W, tileKey, worldToIso } from './vision';
 import { getRockVariant, getSpriteAtlas, tileHash, type Sprite } from './sprites';
 
@@ -29,6 +30,13 @@ interface FireflyNode {
   seed: number;
   count: number;
   tint: 'warm' | 'arcane';
+}
+
+interface MurmurBubble {
+  sx: number;
+  sy: number;
+  text: string;
+  alpha: number;
 }
 
 let lightCanvas: HTMLCanvasElement | null = null;
@@ -440,7 +448,6 @@ function drawTargetRing(
   ctx.restore();
 }
 
-// Brújula diegética: diminuto rombo dorado orbitando el pie del jugador hacia el destino sellado
 function drawDiegeticCompassPip(
   ctx: CanvasRenderingContext2D,
   psx: number,
@@ -637,6 +644,7 @@ export function renderGame(
   player: PlayerState,
   playerWalkPhase: number,
   entities: Entity[],
+  macroState: MacroState,
   visibleTiles: Set<string>,
   ripples: NoiseRipple[],
   attackArcs: AttackArc[],
@@ -660,11 +668,15 @@ export function renderGame(
   const playerTile = world.getTileIfLoaded(ptx, pty);
   const insideRoomId = playerTile?.roomId ?? 0;
 
+  const hour = (minutesOfDay / 60) % 24;
+  const lampsLit = hour >= 17 || hour < 7;
+
   const viewRange = 13;
   const waterPhase = Math.floor(timeSec * 0.9);
   const drawables: Drawable[] = [];
   const lights: LightSource[] = [];
   const fireflies: FireflyNode[] = [];
+  const murmurs: MurmurBubble[] = [];
   const revealedThroughFog: { esx: number; esy: number; kind: Entity['kind'] }[] = [];
 
   const flicker = 1 + Math.sin(timeSec * 11) * 0.025 + Math.sin(timeSec * 23) * 0.015;
@@ -850,6 +862,14 @@ export function renderGame(
         const barricade = tile.barricade ?? 0;
         const tileRoom = tile.roomId ?? 0;
 
+        // Estado económico local para cultivos y puestos de mercado
+        let isFamineHere = false;
+        if (objType === 'market_stall' || objType === 'wheat') {
+          const cc = worldToChunk(tx, ty);
+          const reg = getRegionAtChunk(cc.cx, cc.cy, macroState);
+          isFamineHere = reg?.condition === 'hambruna';
+        }
+
         if (objType === 'rift' && isVisible) {
           lights.push({
             sx,
@@ -871,6 +891,20 @@ export function renderGame(
             radius: 180 * flicker,
             warmColor: 'rgba(255, 168, 72, 0.2)'
           });
+        } else if (objType === 'oven' && isVisible) {
+          lights.push({
+            sx,
+            sy: sy - 10,
+            radius: 135 * flicker,
+            warmColor: 'rgba(255, 152, 64, 0.16)'
+          });
+        } else if (objType === 'lamp_post' && isVisible && lampsLit) {
+          lights.push({
+            sx: sx + 6,
+            sy: sy - 34,
+            radius: 155 * flicker,
+            warmColor: 'rgba(248, 206, 118, 0.16)'
+          });
         } else if (objType === 'brazier' && isVisible) {
           lights.push({
             sx,
@@ -880,8 +914,11 @@ export function renderGame(
           });
         }
 
+        // El trigo se dibuja con poca profundidad para que el jugador camine entre las espigas
+        const objDepth = objType === 'wheat' ? tx + ty + 0.15 : tx + ty + 0.5;
+
         drawables.push({
-          depth: tx + ty + 0.5,
+          depth: objDepth,
           draw: () => {
             const isFrontWall =
               insideRoomId > 0 &&
@@ -926,6 +963,40 @@ export function renderGame(
               drawSprite(ctx, atlas.doorOpen, sx, sy);
             } else if (objType === 'chest') {
               drawSprite(ctx, atlas.chest, sx, sy);
+            } else if (objType === 'market_stall') {
+              drawSprite(ctx, isFamineHere ? atlas.marketStallEmpty : atlas.marketStallFull, sx, sy);
+            } else if (objType === 'well') {
+              drawSprite(ctx, atlas.well, sx, sy);
+            } else if (objType === 'oven') {
+              drawSprite(ctx, atlas.oven, sx, sy);
+              if (isVisible) {
+                // Volutas de humo ascendiendo de la chimenea
+                for (let k = 0; k < 2; k++) {
+                  const phase = (timeSec * 0.55 + k * 0.5) % 1;
+                  const smX = sx + Math.sin(timeSec * 1.8 + k * 2) * 3.5;
+                  const smY = sy - 41 - phase * 18;
+                  ctx.fillStyle = `rgba(186, 182, 196, ${(1 - phase) * 0.28})`;
+                  ctx.beginPath();
+                  ctx.arc(smX, smY, 2.5 + phase * 4.5, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+              }
+            } else if (objType === 'lamp_post') {
+              drawSprite(ctx, atlas.lampPost, sx, sy);
+              if (isVisible && lampsLit) {
+                ctx.fillStyle = 'rgba(255, 232, 166, 0.9)';
+                ctx.beginPath();
+                ctx.arc(sx + 7, sy - 35, 2.6, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            } else if (objType === 'cart') {
+              drawSprite(ctx, atlas.cart, sx, sy);
+            } else if (objType === 'wheat') {
+              drawSprite(ctx, isFamineHere ? atlas.wheatDry : atlas.wheatLush, sx, sy);
+            } else if (objType === 'fence') {
+              drawSprite(ctx, atlas.fence, sx, sy);
+            } else if (objType === 'barrel') {
+              drawSprite(ctx, atlas.barrel, sx, sy);
             } else if (objType === 'rock') {
               const rockSp =
                 rockKind === 'obsidian'
@@ -1065,21 +1136,27 @@ export function renderGame(
 
     if (!isVisible && dist > 2.4) continue;
 
-    if ((e.kind === 'villager' || e.kind === 'merchant') && isVisible) {
-      lights.push({
-        sx: esx + 6,
-        sy: esy - 16,
-        radius: 125 * flicker,
-        warmColor: 'rgba(244, 198, 112, 0.14)'
-      });
+    const friendly = e.kind === 'villager' || e.kind === 'merchant' || e.kind === 'guard';
+
+    if (friendly && isVisible) {
+      if (lampsLit || e.kind === 'merchant') {
+        lights.push({
+          sx: esx + 6,
+          sy: esy - 16,
+          radius: 105 * flicker,
+          warmColor: 'rgba(244, 198, 112, 0.12)'
+        });
+      }
+      if (e.murmur && dist < 10) {
+        const fade = Math.min(1, (e.murmurTimer ?? 1) / 0.8);
+        murmurs.push({ sx: esx, sy: esy - 46, text: e.murmur, alpha: fade });
+      }
     }
 
     drawables.push({
       depth: e.x + e.y,
       draw: () => {
         if (!isVisible) ctx.globalAlpha = 0.28;
-
-        const friendly = e.kind === 'villager' || e.kind === 'merchant';
 
         if (isVisible && !friendly) {
           const leftIso = worldToIso(
@@ -1112,13 +1189,17 @@ export function renderGame(
           const palette =
             e.role === 'merchant'
               ? { cloak: '#4d2b45', hood: '#321b2e', trim: '#e6c97a', blade: false }
-              : e.role === 'captain'
-                ? { cloak: '#343c4a', hood: '#571929', trim: '#c7cfd9', blade: true }
-                : e.role === 'herbalist'
-                  ? { cloak: '#2c423b', hood: '#1e2c2b', trim: '#c699f5', blade: false }
-                  : e.role === 'baker'
-                    ? { cloak: '#5c4632', hood: '#403022', trim: '#e5d3a8', blade: false }
-                    : { cloak: '#3c4a40', hood: '#2b352e', trim: '#8f7a53', blade: false };
+              : e.role === 'smith'
+                ? { cloak: '#3b2d26', hood: '#25232a', trim: '#cf8d48', blade: false }
+                : e.role === 'alchemist'
+                  ? { cloak: '#27203d', hood: '#3d2454', trim: '#d4b2ff', blade: false }
+                  : e.role === 'captain' || e.role === 'guard'
+                    ? { cloak: '#2e3847', hood: '#571929', trim: '#c7cfd9', blade: true }
+                    : e.role === 'herbalist'
+                      ? { cloak: '#2c423b', hood: '#1e2c2b', trim: '#c699f5', blade: false }
+                      : e.role === 'baker'
+                        ? { cloak: '#5c4632', hood: '#403022', trim: '#e5d3a8', blade: false }
+                        : { cloak: '#42423a', hood: '#2e312d', trim: '#948364', blade: false };
 
           drawMedievalFigure(
             ctx,
@@ -1130,10 +1211,14 @@ export function renderGame(
             palette.hood,
             palette.trim,
             e.lookAngle,
-            { hasLantern: true, hasBlade: palette.blade, hitFlash: e.hitFlash > 0, timeSec }
+            {
+              hasLantern: lampsLit || e.kind === 'merchant',
+              hasBlade: palette.blade,
+              hitFlash: e.hitFlash > 0,
+              timeSec
+            }
           );
 
-          // Símbolo discreto sobre comerciantes para distinguirlos a distancia
           if (e.kind === 'merchant' && isVisible) {
             ctx.fillStyle = '#f2da99';
             ctx.font = 'bold 10px Cinzel, serif';
@@ -1367,7 +1452,30 @@ export function renderGame(
     }
   }
 
-  // Brújula diegética (sobre la oscuridad para que siempre guíe de noche)
+  // 7. Murmullos diegéticos sobre residentes de la plaza
+  if (murmurs.length > 0) {
+    ctx.save();
+    ctx.font = 'italic 12px "Cormorant Garamond", Georgia, serif';
+    ctx.textAlign = 'center';
+    for (const m of murmurs.slice(0, 3)) {
+      const tw = ctx.measureText(m.text).width;
+      const padX = 8;
+      ctx.globalAlpha = Math.max(0, Math.min(1, m.alpha));
+      ctx.fillStyle = 'rgba(10, 8, 16, 0.82)';
+      ctx.strokeStyle = 'rgba(203, 184, 136, 0.34)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(m.sx - tw / 2 - padX, m.sy - 13, tw + padX * 2, 18, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#efe2c4';
+      ctx.fillText(m.text, m.sx, m.sy);
+    }
+    ctx.restore();
+  }
+
+  // Brújula diegética
   if (showTargetRing && trackedTarget && player.health > 0) {
     drawDiegeticCompassPip(ctx, psx, psy, player, trackedTarget, timeSec);
   }
