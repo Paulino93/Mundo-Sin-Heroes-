@@ -1,9 +1,9 @@
 import type { Chunk, Item, Tile, TileEdictType, TileObjectType } from './types';
-import { getRegionAtChunk, type MacroRegion } from './macro';
+import { getRegionCoveringChunk, type MacroRegion } from './macro';
 
 export const CHUNK_SIZE = 16;
 const STORAGE_PREFIX = 'emsh_v04_chunk_';
-const LANDMARK_VERSION = 1;
+const LANDMARK_VERSION = 2;
 
 export interface ActiveFeature {
   tx: number;
@@ -82,14 +82,40 @@ function starterChestItems(): Item[] {
   ];
 }
 
-// Estampa físicamente un asentamiento o ruina imperial sobre un chunk
-function stampRegionLandmark(tiles: Tile[], region: MacroRegion) {
-  const at = (lx: number, ly: number) => tiles[ly * CHUNK_SIZE + lx];
+// Estampa asentamientos grandes 2x2 chunks (32x32 casillas) o sitios 1x1 de forma continua
+function stampRegionQuadrant(tiles: Tile[], region: MacroRegion, ox: number, oy: number) {
+  const minX = ox * CHUNK_SIZE;
+  const minY = oy * CHUNK_SIZE;
 
-  const clearRect = (x0: number, y0: number, x1: number, y1: number, ground: Tile['ground']) => {
+  const getG = (gx: number, gy: number): Tile | null => {
+    const lx = gx - minX;
+    const ly = gy - minY;
+    if (lx < 0 || lx >= CHUNK_SIZE || ly < 0 || ly >= CHUNK_SIZE) return null;
+    return tiles[ly * CHUNK_SIZE + lx];
+  };
+
+  const setG = (
+    gx: number,
+    gy: number,
+    ground?: Tile['ground'],
+    obj?: Tile['obj'],
+    extra?: Partial<Tile>
+  ) => {
+    const t = getG(gx, gy);
+    if (!t) return;
+    if (ground !== undefined) t.ground = ground;
+    if (obj !== undefined) {
+      t.obj = obj;
+      t.hp = obj === 'wall' || obj === 'wood_wall' ? 6 : obj === 'tree' || obj === 'rock' ? 3 : undefined;
+    }
+    if (extra) Object.assign(t, extra);
+  };
+
+  const fillRect = (x0: number, y0: number, x1: number, y1: number, ground: Tile['ground']) => {
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
-        const t = at(x, y);
+        const t = getG(x, y);
+        if (!t) continue;
         t.ground = ground;
         t.obj = 'none';
         t.hp = undefined;
@@ -97,6 +123,7 @@ function stampRegionLandmark(tiles: Tile[], region: MacroRegion) {
         t.barricade = undefined;
         t.hasBerries = undefined;
         t.hasMushrooms = undefined;
+        t.burnUntilMin = undefined;
       }
     }
   };
@@ -109,177 +136,286 @@ function stampRegionLandmark(tiles: Tile[], region: MacroRegion) {
     doorX: number,
     doorY: number,
     wallType: 'wall' | 'wood_wall',
-    roomId: number
+    roomId: number,
+    floor: Tile['ground'] = 'wood_floor'
   ) => {
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
-        const t = at(x, y);
-        t.ground = 'wood_floor';
+        const t = getG(x, y);
+        if (!t) continue;
+        t.ground = floor;
         t.roomId = roomId;
         const isBorder = x === x0 || x === x1 || y === y0 || y === y1;
         t.obj = isBorder ? wallType : 'none';
-        if (isBorder) t.hp = 6;
+        t.hp = isBorder ? 6 : undefined;
       }
     }
-    at(doorX, doorY).obj = 'door_closed';
-    at(doorX, doorY).hp = 4;
+    setG(doorX, doorY, floor, 'door_closed', { hp: 4, roomId });
   };
 
-  if (region.kind === 'village') {
-    clearRect(1, 1, 14, 14, 'grass');
-    clearRect(6, 0, 9, 15, 'dirt');
-    clearRect(5, 6, 10, 11, 'dirt');
-
-    buildHouse(2, 4, 5, 8, 5, 6, 'wall', 10);
-    buildHouse(10, 4, 13, 8, 10, 6, 'wood_wall', 11);
-
-    // Hoguera permanente de la plaza y arcón comunal
-    at(7, 8).obj = 'campfire';
-    at(7, 8).burnUntilMin = undefined;
-
-    at(3, 5).obj = 'chest';
-    at(3, 5).items = [
-      { id: 'bread', name: 'Pan de centeno', weight: 0.4, kind: 'food', hungerRestore: 28, qty: 2 },
-      { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 6 }
-    ];
-
-    at(4, 11).obj = 'bush';
-    at(4, 11).hasBerries = true;
-    at(11, 11).obj = 'bush';
-    at(11, 11).hasBerries = true;
-    at(2, 12).obj = 'tree';
-    at(2, 12).hp = 3;
-    at(13, 12).obj = 'tree';
-    at(13, 12).hp = 3;
-  } else if (region.kind === 'outpost') {
-    clearRect(1, 1, 14, 14, 'dirt');
-    clearRect(4, 4, 11, 11, 'stone_floor');
-
-    for (let y = 4; y <= 11; y++) {
-      for (let x = 4; x <= 11; x++) {
-        const isBorder = x === 4 || x === 11 || y === 4 || y === 11;
-        at(x, y).roomId = 20;
+  const buildWheatField = (x0: number, y0: number, x1: number, y1: number, gateX: number, gateY: number) => {
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const isBorder = x === x0 || x === x1 || y === y0 || y === y1;
         if (isBorder) {
-          at(x, y).obj = 'wall';
-          at(x, y).hp = 8;
+          if (x === gateX && y === gateY) {
+            setG(x, y, 'dirt', 'none');
+          } else {
+            setG(x, y, 'grass', 'fence');
+          }
+        } else {
+          setG(x, y, 'dirt', 'wheat');
         }
       }
     }
-    at(7, 11).obj = 'door_closed';
-    at(11, 7).obj = 'door_closed';
+  };
 
-    at(8, 6).obj = 'campfire';
-    at(8, 6).burnUntilMin = undefined;
+  /* ==================== VALCENIZA (2x2: 32x32, aldea agrícola con plaza y cultivos) ==================== */
+  if (region.kind === 'village') {
+    fillRect(1, 1, 30, 30, 'grass');
 
-    at(5, 5).obj = 'chest';
-    at(5, 5).items = [
-      { id: 'iron_ore', name: 'Mena de hierro', weight: 1.0, kind: 'material', qty: 2 },
-      { id: 'flint', name: 'Pedernal', weight: 0.4, kind: 'material', qty: 2 },
-      { id: 'bandage_linen', name: 'Vendaje de lino', weight: 0.2, kind: 'herb', healthRestore: 32, qty: 1 }
+    // Caminos de acceso en cruz + enlace con el sendero principal norte (x:7..9)
+    fillRect(7, 0, 9, 15, 'dirt');
+    fillRect(14, 0, 17, 31, 'dirt');
+    fillRect(0, 14, 31, 17, 'dirt');
+
+    // Plaza central empedrada
+    fillRect(11, 11, 20, 20, 'dirt');
+    fillRect(12, 12, 19, 19, 'stone_floor');
+
+    // Mobiliario urbano central
+    setG(15, 15, 'stone_floor', 'well');
+    setG(16, 17, 'stone_floor', 'campfire', { burnUntilMin: undefined });
+    setG(13, 12, 'stone_floor', 'oven');
+    setG(14, 13, 'stone_floor', 'market_stall'); // Puesto de panadería de Elara
+    setG(18, 13, 'stone_floor', 'market_stall'); // Puesto vecinal de granos
+    setG(13, 13, 'stone_floor', 'barrel');
+    setG(19, 13, 'stone_floor', 'barrel');
+    setG(18, 18, 'stone_floor', 'cart');
+
+    // Faroles de poste en las 4 esquinas de la plaza
+    setG(11, 11, 'dirt', 'lamp_post');
+    setG(20, 11, 'dirt', 'lamp_post');
+    setG(11, 20, 'dirt', 'lamp_post');
+    setG(20, 20, 'dirt', 'lamp_post');
+
+    // 4 edificios habitables (panadería, almacén y viviendas)
+    buildHouse(5, 5, 11, 9, 9, 9, 'wall', 101);
+    setG(6, 6, 'wood_floor', 'chest', {
+      roomId: 101,
+      items: [
+        { id: 'bread', name: 'Pan de centeno', weight: 0.4, kind: 'food', hungerRestore: 28, qty: 2 },
+        { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 8 }
+      ]
+    });
+
+    buildHouse(20, 5, 26, 9, 22, 9, 'wood_wall', 102);
+    buildHouse(5, 21, 10, 26, 10, 23, 'wood_wall', 103);
+    setG(6, 22, 'wood_floor', 'chest', {
+      roomId: 103,
+      items: [
+        { id: 'wood_log', name: 'Tronco de madera', weight: 1.5, kind: 'material', qty: 2 },
+        { id: 'ash', name: 'Ceniza fina', weight: 0.15, kind: 'material', qty: 3 }
+      ]
+    });
+    buildHouse(21, 21, 26, 25, 21, 23, 'wall', 104);
+
+    // Campos de trigo cercados en 3 flancos
+    buildWheatField(2, 12, 9, 19, 9, 15);
+    buildWheatField(22, 12, 29, 19, 22, 15);
+    buildWheatField(12, 23, 19, 29, 15, 23);
+
+    // Arboleda y zarzales perimetrales
+    const trees: [number, number][] = [
+      [2, 3], [4, 2], [27, 3], [29, 5], [2, 28], [28, 28], [29, 23]
     ];
+    for (const [tx, ty] of trees) setG(tx, ty, 'grass', 'tree');
+    setG(12, 6, 'grass', 'bush', { hasBerries: true });
+    setG(19, 6, 'grass', 'bush', { hasBerries: true });
+    return;
+  }
 
-    // Estacas defensivas exteriores
-    const stakeCoords: [number, number][] = [
-      [3, 12],
-      [5, 12],
-      [10, 12],
-      [12, 12],
-      [3, 3],
-      [12, 3]
+  /* ==================== BURGO DE OROMUERTO (2x2: 32x32, mercado medieval y gremios) ==================== */
+  if (region.kind === 'town') {
+    fillRect(1, 1, 30, 30, 'grass');
+
+    // Avenidas empedradas y gran plaza comercial
+    fillRect(14, 0, 17, 31, 'stone_floor');
+    fillRect(0, 14, 31, 17, 'stone_floor');
+    fillRect(9, 9, 22, 22, 'stone_floor');
+
+    // Centro monumental de la plaza
+    setG(15, 15, 'stone_floor', 'well');
+    setG(16, 16, 'stone_floor', 'campfire', { burnUntilMin: undefined });
+    setG(14, 16, 'stone_floor', 'brazier', { burnUntilMin: undefined });
+
+    // 4 puestos de mercado con oficios diferenciados
+    // 1. Puesto de Silvano (NO)
+    setG(12, 11, 'stone_floor', 'market_stall');
+    setG(13, 11, 'stone_floor', 'market_stall');
+    setG(11, 11, 'stone_floor', 'barrel');
+
+    // 2. Herrería de Bardo (NE)
+    setG(18, 11, 'stone_floor', 'market_stall');
+    setG(20, 11, 'stone_floor', 'oven');
+    setG(19, 11, 'stone_floor', 'barrel');
+
+    // 3. Alquimia de Nera (SO)
+    setG(12, 19, 'stone_floor', 'market_stall');
+    setG(11, 19, 'stone_floor', 'brazier', { burnUntilMin: undefined });
+    setG(13, 19, 'stone_floor', 'barrel');
+
+    // 4. Descarga de caravanas (SE)
+    setG(18, 19, 'stone_floor', 'market_stall');
+    setG(20, 19, 'stone_floor', 'cart');
+    setG(13, 25, 'stone_floor', 'cart');
+
+    // Faroles de poste en la plaza y en las puertas de la ciudad
+    const lamps: [number, number][] = [
+      [10, 10], [21, 10], [10, 21], [21, 21],
+      [13, 3], [18, 3], [13, 28], [18, 28],
+      [3, 13], [3, 18], [28, 13], [28, 18]
     ];
-    for (const [sx, sy] of stakeCoords) {
-      at(sx, sy).obj = 'stakes';
+    for (const [lx, ly] of lamps) setG(lx, ly, 'stone_floor', 'lamp_post');
+
+    // 4 grandes edificios de piedra
+    buildHouse(10, 2, 21, 7, 15, 7, 'wall', 201, 'stone_floor'); // Posada del Eclipse
+    setG(11, 3, 'stone_floor', 'chest', {
+      roomId: 201,
+      items: [
+        { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 16 },
+        { id: 'tonic', name: 'Infusión amarga', weight: 0.5, kind: 'herb', energyRestore: 30, qty: 2 }
+      ]
+    });
+
+    buildHouse(2, 10, 7, 20, 7, 15, 'wall', 202); // Casa de Cambistas
+    buildHouse(24, 10, 29, 20, 24, 15, 'wall', 203); // Gremio de Mercaderes
+    setG(28, 12, 'wood_floor', 'chest', {
+      roomId: 203,
+      items: [
+        { id: 'iron_ore', name: 'Mena de hierro', weight: 1.0, kind: 'material', qty: 2 },
+        { id: 'calm_herb', name: 'Salvia cenicienta', weight: 0.2, kind: 'herb', magicRestore: 35, qty: 2 }
+      ]
+    });
+    buildHouse(5, 23, 11, 28, 11, 25, 'wood_wall', 204); // Almacén sur
+    buildHouse(20, 23, 26, 28, 20, 25, 'wall', 205); // Vivienda sur-este
+
+    // Muros perimetrales parciales con pasos anchos
+    for (let i = 4; i <= 11; i++) {
+      setG(i, 2, 'grass', 'fence');
+      setG(29 - i + 2, 2, 'grass', 'fence');
     }
-  } else if (region.kind === 'town') {
-    clearRect(1, 1, 14, 14, 'grass');
-    clearRect(4, 5, 11, 12, 'stone_floor');
-    clearRect(6, 12, 8, 15, 'dirt');
-    clearRect(0, 8, 4, 9, 'dirt');
+    setG(4, 5, 'grass', 'tree');
+    setG(27, 5, 'grass', 'tree');
+    return;
+  }
 
-    buildHouse(4, 2, 11, 5, 7, 5, 'wall', 30);
-    buildHouse(11, 7, 14, 11, 11, 9, 'wall', 31);
+  /* ==================== PUENTE DEL PEAJE (2x2: 32x32, bastión fortificado de milicia) ==================== */
+  if (region.kind === 'outpost') {
+    fillRect(2, 2, 29, 29, 'dirt');
+    fillRect(7, 7, 24, 24, 'stone_floor');
+    fillRect(14, 0, 17, 31, 'dirt');
+    fillRect(0, 14, 31, 17, 'dirt');
 
-    at(6, 8).obj = 'campfire';
-    at(6, 8).burnUntilMin = undefined;
-    at(9, 8).obj = 'brazier';
-    at(9, 8).burnUntilMin = undefined;
+    // Muralla exterior de madera con 4 puertas amplias
+    for (let i = 6; i <= 25; i++) {
+      if (i < 14 || i > 17) {
+        setG(i, 6, 'dirt', 'wood_wall');
+        setG(i, 25, 'dirt', 'wood_wall');
+        setG(6, i, 'dirt', 'wood_wall');
+        setG(25, i, 'dirt', 'wood_wall');
+      }
+    }
 
-    at(5, 6).obj = 'chest';
-    at(5, 6).items = [
-      { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 14 },
-      { id: 'tonic', name: 'Infusión amarga', weight: 0.5, kind: 'herb', energyRestore: 30, qty: 1 }
+    // Estacas defensivas y faroles en los accesos
+    const outerStakes: [number, number][] = [
+      [11, 4], [12, 4], [19, 4], [20, 4],
+      [11, 27], [12, 27], [19, 27], [20, 27],
+      [4, 11], [4, 20], [27, 11], [27, 20]
     ];
-  } else if (region.kind === 'shrine') {
-    clearRect(1, 1, 14, 14, 'grass');
-    // Estanque sagrado al oeste y muelle
-    clearRect(2, 3, 5, 11, 'water');
-    at(5, 7).ground = 'wood_floor';
-    at(6, 7).ground = 'wood_floor';
+    for (const [sx, sy] of outerStakes) setG(sx, sy, 'dirt', 'stakes');
 
-    // Santuario con Edicto de Silencio permanente
-    clearRect(8, 6, 10, 8, 'stone_floor');
-    at(9, 7).edict = 'silence';
-    at(9, 7).edictUntilMin = undefined;
+    const lamps: [number, number][] = [
+      [13, 7], [18, 7], [13, 24], [18, 24], [7, 13], [24, 18]
+    ];
+    for (const [lx, ly] of lamps) setG(lx, ly, 'stone_floor', 'lamp_post');
+
+    // Cuartel del Capitán y barracón de guardia
+    buildHouse(8, 8, 13, 13, 13, 11, 'wall', 301, 'stone_floor');
+    setG(9, 9, 'stone_floor', 'chest', {
+      roomId: 301,
+      items: [
+        { id: 'iron_ore', name: 'Mena de hierro', weight: 1.0, kind: 'material', qty: 3 },
+        { id: 'flint', name: 'Pedernal', weight: 0.4, kind: 'material', qty: 2 },
+        { id: 'bandage_linen', name: 'Vendaje de lino', weight: 0.2, kind: 'herb', healthRestore: 32, qty: 2 }
+      ]
+    });
+    buildHouse(18, 18, 23, 23, 18, 20, 'wood_wall', 302);
+
+    // Puesto de armería, forja y patio
+    setG(17, 10, 'stone_floor', 'market_stall');
+    setG(18, 10, 'stone_floor', 'market_stall');
+    setG(21, 10, 'stone_floor', 'oven');
+    setG(19, 10, 'stone_floor', 'barrel');
+    setG(16, 15, 'stone_floor', 'campfire', { burnUntilMin: undefined });
+    setG(12, 18, 'stone_floor', 'well');
+    setG(10, 20, 'stone_floor', 'cart');
+    setG(12, 21, 'stone_floor', 'barrel');
+    return;
+  }
+
+  /* ==================== ERMITA DEL LAGO DE LOS SAUCES (1x1) ==================== */
+  if (region.kind === 'shrine') {
+    fillRect(1, 1, 14, 14, 'grass');
+    fillRect(2, 3, 5, 11, 'water');
+    setG(5, 7, 'wood_floor', 'none');
+    setG(6, 7, 'wood_floor', 'none');
+
+    fillRect(8, 6, 10, 8, 'stone_floor');
+    setG(9, 7, 'stone_floor', 'none', { edict: 'silence', edictUntilMin: undefined });
+    setG(8, 6, 'stone_floor', 'lamp_post');
 
     buildHouse(10, 3, 13, 6, 10, 5, 'wood_wall', 40);
-    at(12, 4).obj = 'chest';
-    at(12, 4).items = [
-      { id: 'calm_herb', name: 'Salvia cenicienta', weight: 0.2, kind: 'herb', magicRestore: 35, qty: 2 },
-      { id: 'ash', name: 'Ceniza fina', weight: 0.15, kind: 'material', qty: 3 }
-    ];
+    setG(12, 4, 'wood_floor', 'chest', {
+      roomId: 40,
+      items: [
+        { id: 'calm_herb', name: 'Salvia cenicienta', weight: 0.2, kind: 'herb', magicRestore: 35, qty: 2 },
+        { id: 'ash', name: 'Ceniza fina', weight: 0.15, kind: 'material', qty: 3 }
+      ]
+    });
 
-    at(7, 4).obj = 'stump';
-    at(7, 4).hasMushrooms = true;
-    at(8, 11).obj = 'stump';
-    at(8, 11).hasMushrooms = true;
-    at(12, 10).obj = 'bush';
-    at(12, 10).hasBerries = true;
-    at(7, 12).obj = 'tree';
-    at(7, 12).hp = 3;
-    at(13, 9).obj = 'tree';
-    at(13, 9).hp = 3;
-  } else if (region.kind === 'ruin') {
-    clearRect(2, 2, 13, 13, 'dirt');
-    clearRect(5, 5, 10, 10, 'stone_floor');
+    setG(7, 4, 'grass', 'stump', { hasMushrooms: true });
+    setG(8, 11, 'grass', 'stump', { hasMushrooms: true });
+    setG(12, 10, 'grass', 'bush', { hasBerries: true });
+    setG(7, 12, 'grass', 'tree');
+    setG(13, 9, 'grass', 'tree');
+    return;
+  }
 
-    // Muros imperiales colapsados
+  /* ==================== RUINAS IMPERIALES (1x1) ==================== */
+  if (region.kind === 'ruin') {
+    fillRect(2, 2, 13, 13, 'dirt');
+    fillRect(5, 5, 10, 10, 'stone_floor');
+
     const ruinWalls: [number, number][] = [
-      [4, 4],
-      [5, 4],
-      [6, 4],
-      [9, 4],
-      [10, 4],
-      [11, 4],
-      [4, 5],
-      [4, 6],
-      [11, 5],
-      [11, 9],
-      [4, 10],
-      [5, 11],
-      [6, 11],
-      [10, 11],
-      [11, 11]
+      [4, 4], [5, 4], [6, 4], [9, 4], [10, 4], [11, 4],
+      [4, 5], [4, 6], [11, 5], [11, 9],
+      [4, 10], [5, 11], [6, 11], [10, 11], [11, 11]
     ];
-    for (const [wx, wy] of ruinWalls) {
-      at(wx, wy).obj = 'wall';
-      at(wx, wy).hp = 6;
-    }
+    for (const [wx, wy] of ruinWalls) setG(wx, wy, 'stone_floor', 'wall');
 
-    // Grieta central y minerales raros
-    at(8, 8).obj = 'rift';
-    at(6, 6).obj = 'rock';
-    at(6, 6).hp = 3;
-    at(10, 6).obj = 'rock';
-    at(10, 6).hp = 3;
-    at(6, 10).obj = 'rock';
-    at(6, 10).hp = 3;
+    setG(8, 8, 'stone_floor', 'rift');
+    setG(6, 6, 'stone_floor', 'rock');
+    setG(10, 6, 'stone_floor', 'rock');
+    setG(6, 10, 'stone_floor', 'rock');
 
-    at(8, 5).obj = 'chest';
-    at(8, 5).items = [
-      { id: 'eclipse_shard', name: 'Esquirla del Eclipse', weight: 0.3, kind: 'material', qty: 2 },
-      { id: 'obsidian_shard', name: 'Obsidiana', weight: 0.6, kind: 'material', qty: 2 },
-      { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 18 }
-    ];
+    setG(8, 5, 'stone_floor', 'chest', {
+      items: [
+        { id: 'eclipse_shard', name: 'Esquirla del Eclipse', weight: 0.3, kind: 'material', qty: 2 },
+        { id: 'obsidian_shard', name: 'Obsidiana', weight: 0.6, kind: 'material', qty: 2 },
+        { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 18 }
+      ]
+    });
   }
 }
 
@@ -405,9 +541,9 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
     tiles[11 * CHUNK_SIZE + 13].obj = 'rift';
     landmarkVersion = LANDMARK_VERSION;
   } else {
-    const region = getRegionAtChunk(cx, cy);
-    if (region) {
-      stampRegionLandmark(tiles, region);
+    const cover = getRegionCoveringChunk(cx, cy);
+    if (cover) {
+      stampRegionQuadrant(tiles, cover.region, cover.ox, cover.oy);
       landmarkVersion = LANDMARK_VERSION;
     }
   }
@@ -619,7 +755,7 @@ export class WorldManager {
         const tx = ptx + ox;
         const ty = pty + oy;
         const tile = this.getTileIfLoaded(tx, ty);
-        if (tile?.obj === 'campfire') {
+        if (tile?.obj === 'campfire' || tile?.obj === 'oven') {
           if (Math.hypot(tx + 0.5 - wx, ty + 0.5 - wy) <= radius) {
             return true;
           }
@@ -706,11 +842,10 @@ export class WorldManager {
       const raw = localStorage.getItem(STORAGE_PREFIX + key);
       if (raw) {
         const parsed = JSON.parse(raw) as Chunk;
-        // Si este chunk ahora aloja un asentamiento Macro de la v0.5, estamparlo sin borrar el resto del mundo
         if ((cx !== 0 || cy !== 0) && parsed.landmarkVersion !== LANDMARK_VERSION) {
-          const region = getRegionAtChunk(cx, cy);
-          if (region) {
-            stampRegionLandmark(parsed.tiles, region);
+          const cover = getRegionCoveringChunk(cx, cy);
+          if (cover) {
+            stampRegionQuadrant(parsed.tiles, cover.region, cover.ox, cover.oy);
             parsed.landmarkVersion = LANDMARK_VERSION;
             this.dirty.add(key);
           }
@@ -766,7 +901,14 @@ export class WorldManager {
       tile.obj === 'chest' ||
       tile.obj === 'rock' ||
       tile.obj === 'campfire' ||
-      tile.obj === 'brazier'
+      tile.obj === 'brazier' ||
+      tile.obj === 'market_stall' ||
+      tile.obj === 'well' ||
+      tile.obj === 'oven' ||
+      tile.obj === 'lamp_post' ||
+      tile.obj === 'cart' ||
+      tile.obj === 'fence' ||
+      tile.obj === 'barrel'
     );
   }
 
