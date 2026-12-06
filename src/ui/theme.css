@@ -40,7 +40,341 @@
   color: transparent;
 }
 
-/* Pergamino obsidiana acelerado por GPU (sin filtro feTurbulence que bajaba FPS) */
+/* ==================== RESONANCIA VIVA DEL HUD ==================== */
+
+.hud-living-root {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --hud-thread: rgba(212, 192, 142, 0.44);
+  --hud-thread-strong: rgba(242, 224, 174, 0.85);
+  --hud-glow: rgba(218, 194, 134, 0.22);
+  transition: filter 0.45s ease;
+}
+
+.hud-living-root.hud-resonance-stealth {
+  --hud-thread: rgba(132, 189, 223, 0.36);
+  --hud-thread-strong: rgba(176, 222, 248, 0.78);
+  --hud-glow: rgba(132, 189, 223, 0.22);
+}
+
+.hud-living-root.hud-resonance-fire {
+  --hud-thread: rgba(235, 194, 118, 0.56);
+  --hud-thread-strong: rgba(255, 228, 168, 0.92);
+  --hud-glow: rgba(244, 178, 86, 0.3);
+}
+
+.hud-living-root.hud-resonance-silence {
+  --hud-thread: rgba(140, 206, 242, 0.62);
+  --hud-thread-strong: rgba(206, 238, 255, 0.92);
+  --hud-glow: rgba(132, 196, 240, 0.34);
+}
+
+.hud-living-root.hud-resonance-threat {
+  --hud-thread: rgba(212, 74, 106, 0.62);
+  --hud-thread-strong: rgba(255, 132, 158, 0.92);
+  --hud-glow: rgba(196, 42, 76, 0.36);
+}
+
+/* Hilos mágicos que se dibujan solos al montarse */
+@keyframes ink-draw-in {
+  from {
+    stroke-dashoffset: 340;
+    opacity: 0.15;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.magic-thread-path {
+  stroke-dasharray: 340;
+  stroke-dashoffset: 0;
+  animation: ink-draw-in 1.15s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: stroke 0.4s ease, opacity 0.35s ease;
+}
+
+@keyframes slow-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.orbital-ring-spin {
+  transform-origin: center;
+  animation: slow-orbit-spin 18s linear infinite;
+}
+
+@keyframes fracture-flicker {
+  0%,
+  100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.48;
+  }
+}
+
+.vital-arc-fractured {
+  animation: fracture-flicker 1.1s ease-in-out infinite;
+}
+
+@keyframes wax-stamp-in {
+  0% {
+    transform: scale(0.45) rotate(-14deg);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.08) rotate(3deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.wax-moodle-enter {
+  animation: wax-stamp-in 0.38s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
+}
+
+/* ==================== CORONA DEL ECLIPSE (SUPERIOR) ==================== */
+
+.eclipse-crown-wrap {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(344px, 96vw);
+  height: 108px;
+  pointer-events: none;
+}
+
+.crown-wing-btn {
+  position: absolute;
+  top: 14px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--hud-thread);
+  background: radial-gradient(circle at 35% 30%, rgba(28, 24, 40, 0.9) 0%, rgba(9, 8, 14, 0.92) 100%);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.65),
+    0 0 10px var(--hud-glow);
+  color: #e6d4a3;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.12s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.crown-wing-btn:active {
+  transform: scale(0.92);
+}
+
+.crown-wing-btn.is-active {
+  border-color: var(--hud-thread-strong);
+  box-shadow: 0 0 14px var(--hud-glow);
+}
+
+.crown-wing-tag {
+  position: absolute;
+  bottom: -11px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-display);
+  font-size: 7.5px;
+  color: #c8ba98;
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 4px #000;
+  pointer-events: none;
+}
+
+/* ==================== ABANICO ORBITAL DEL PULGAR (INFERIOR DERECHO) ==================== */
+
+.orbital-fan-wrap {
+  position: absolute;
+  bottom: 12px;
+  right: 10px;
+  width: 214px;
+  height: 214px;
+  pointer-events: none;
+}
+
+.orbital-rune-btn {
+  position: absolute;
+  width: 42px;
+  height: 42px;
+  margin-left: -21px;
+  margin-top: -21px;
+  border-radius: 50%;
+  border: 1px solid var(--hud-thread);
+  background: radial-gradient(circle at 32% 28%, rgba(28, 25, 42, 0.92) 0%, rgba(9, 8, 14, 0.96) 100%);
+  box-shadow:
+    0 5px 14px rgba(0, 0, 0, 0.72),
+    inset 0 0 0 2px rgba(7, 6, 11, 0.7),
+    inset 0 0 0 3px rgba(212, 192, 142, 0.14);
+  color: #ddd0b3;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.18s ease, border-color 0.25s ease, box-shadow 0.25s ease, opacity 0.25s ease;
+}
+
+.orbital-rune-btn:active {
+  transform: scale(0.91);
+}
+
+.orbital-rune-btn.is-lunar {
+  border-color: rgba(132, 189, 223, 0.92);
+  color: #dff2ff;
+  background: radial-gradient(circle at 35% 30%, rgba(28, 48, 68, 0.96) 0%, rgba(10, 15, 25, 0.98) 100%);
+  box-shadow:
+    0 0 14px rgba(132, 189, 223, 0.42),
+    inset 0 0 10px rgba(132, 189, 223, 0.22);
+}
+
+.orbital-rune-btn.is-amber {
+  border-color: rgba(245, 206, 126, 0.92);
+  color: #fff3d2;
+  background: radial-gradient(circle at 35% 30%, rgba(68, 48, 22, 0.96) 0%, rgba(24, 16, 8, 0.98) 100%);
+  box-shadow:
+    0 0 14px rgba(240, 186, 92, 0.44),
+    inset 0 0 10px rgba(246, 202, 114, 0.22);
+}
+
+.orbital-rune-btn.is-heavy {
+  border-color: rgba(196, 56, 88, 0.85);
+  box-shadow:
+    0 6px 14px rgba(0, 0, 0, 0.8),
+    0 0 12px rgba(168, 34, 66, 0.36);
+}
+
+.orbital-rune-caption {
+  position: absolute;
+  bottom: -12px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-display);
+  font-size: 7.5px;
+  white-space: nowrap;
+  color: #cfc3a8;
+  text-shadow: 0 1px 4px #000, 0 0 6px #000;
+  pointer-events: none;
+}
+
+/* Medallón circular central de Acción Contextual */
+.action-medallion-btn {
+  position: absolute;
+  left: 158px;
+  top: 158px;
+  width: 74px;
+  height: 74px;
+  margin-left: -37px;
+  margin-top: -37px;
+  border-radius: 50%;
+  border: 1px solid rgba(176, 156, 112, 0.26);
+  background: radial-gradient(circle at 36% 30%, rgba(20, 18, 30, 0.56) 0%, rgba(7, 6, 11, 0.72) 100%);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0.44;
+  transition: transform 0.14s ease, opacity 0.28s ease, border-color 0.28s ease, box-shadow 0.28s ease;
+}
+
+.action-medallion-btn.is-ready {
+  opacity: 1;
+  border-color: rgba(240, 222, 174, 0.9);
+  background: radial-gradient(circle at 36% 28%, rgba(36, 30, 50, 0.96) 0%, rgba(10, 8, 16, 0.98) 100%);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.82),
+    0 0 22px var(--hud-glow),
+    inset 0 0 14px rgba(235, 214, 160, 0.16);
+}
+
+.action-medallion-btn.is-arcane {
+  border-color: rgba(204, 134, 255, 0.92);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.84),
+    0 0 24px rgba(186, 98, 255, 0.44),
+    inset 0 0 14px rgba(196, 118, 255, 0.2);
+}
+
+.action-medallion-btn.is-ready:active {
+  transform: scale(0.93);
+}
+
+/* Cinta flotante con el nombre de la acción activa */
+.action-ribbon {
+  position: absolute;
+  right: 4px;
+  bottom: -2px;
+  max-width: 146px;
+  padding: 3px 12px;
+  background: linear-gradient(90deg, transparent 0%, rgba(10, 8, 16, 0.94) 16%, rgba(10, 8, 16, 0.94) 84%, transparent 100%);
+  border-top: 1px solid rgba(226, 206, 158, 0.45);
+  border-bottom: 1px solid rgba(226, 206, 158, 0.25);
+  font-family: var(--font-display);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #f7ebd0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  text-shadow: 0 1px 4px #000;
+  pointer-events: none;
+  animation: wax-stamp-in 0.24s ease-out both;
+}
+
+/* Botones contextuales que florecen encima del abanico (Ataque / Atrancar) */
+.orbital-bloom-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px 0 10px;
+  border-radius: 20px;
+  font-family: var(--font-display);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+  animation: wax-stamp-in 0.25s ease-out both;
+  transition: transform 0.1s ease;
+}
+
+.orbital-bloom-btn:active {
+  transform: scale(0.94);
+}
+
+.orbital-bloom-btn.is-crimson {
+  background: radial-gradient(circle at 25% 30%, rgba(86, 18, 38, 0.96) 0%, rgba(28, 6, 14, 0.98) 100%);
+  border: 1px solid rgba(224, 86, 118, 0.88);
+  color: #fde0e6;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.72), 0 0 16px rgba(176, 36, 68, 0.45);
+}
+
+.orbital-bloom-btn.is-amber {
+  background: radial-gradient(circle at 25% 30%, rgba(68, 46, 20, 0.96) 0%, rgba(22, 15, 8, 0.98) 100%);
+  border: 1px solid rgba(238, 198, 118, 0.86);
+  color: #fff2d2;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.72), 0 0 14px rgba(235, 184, 92, 0.34);
+}
+
+/* ==================== PERGAMINO PARA MODALES Y NOTAS ==================== */
+
 .eclipse-parchment {
   position: relative;
   background-color: var(--obsidian-mid);
@@ -81,41 +415,6 @@
   right: 4px;
 }
 
-/* Barras esculpidas */
-.eclipse-bar-track {
-  position: relative;
-  flex: 1;
-  height: 6px;
-  background: #050408;
-  border: 1px solid rgba(182, 162, 118, 0.28);
-  overflow: hidden;
-  clip-path: polygon(3px 0, calc(100% - 3px) 0, 100% 50%, calc(100% - 3px) 100%, 3px 100%, 0 50%);
-}
-
-.eclipse-bar-ticks {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image: linear-gradient(
-    90deg,
-    transparent 24.5%,
-    rgba(255, 245, 220, 0.18) 25%,
-    transparent 25.5%,
-    transparent 49.5%,
-    rgba(255, 245, 220, 0.24) 50%,
-    transparent 50.5%,
-    transparent 74.5%,
-    rgba(255, 245, 220, 0.18) 75%,
-    transparent 75.5%
-  );
-}
-
-.eclipse-bar-fill {
-  height: 100%;
-  transition: width 0.22s ease;
-}
-
-/* Talismanes secundarios */
 .talisman-btn {
   position: relative;
   display: inline-flex;
@@ -162,74 +461,6 @@
   box-shadow: 0 0 12px rgba(147, 36, 67, 0.36);
 }
 
-/* Cartela heráldica principal */
-.heraldic-action-btn {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 190px;
-  height: 50px;
-  padding: 0 14px 0 11px;
-  border: 1px solid rgba(154, 134, 92, 0.22);
-  background: linear-gradient(165deg, rgba(16, 15, 22, 0.72) 0%, rgba(8, 7, 12, 0.82) 100%);
-  color: rgba(182, 170, 146, 0.45);
-  font-family: var(--font-display);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  overflow: hidden;
-  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px);
-  transition: transform 0.1s ease, border-color 0.25s ease;
-}
-
-.heraldic-action-btn.is-ready {
-  border-color: rgba(230, 212, 163, 0.82);
-  background: linear-gradient(165deg, rgba(30, 25, 42, 0.96) 0%, rgba(11, 9, 17, 0.98) 100%);
-  color: #f6ecd2;
-  box-shadow:
-    0 8px 20px rgba(0, 0, 0, 0.72),
-    0 0 16px rgba(212, 188, 128, 0.24);
-}
-
-.heraldic-action-btn.is-ready::after {
-  content: '';
-  position: absolute;
-  top: -20%;
-  left: -70%;
-  width: 48%;
-  height: 150%;
-  background: linear-gradient(
-    115deg,
-    transparent 0%,
-    rgba(255, 248, 225, 0.08) 38%,
-    rgba(255, 248, 225, 0.34) 50%,
-    rgba(255, 248, 225, 0.08) 62%,
-    transparent 100%
-  );
-  transform: skewX(-18deg);
-  animation: gold-sheen 2.8s ease-in-out infinite;
-  pointer-events: none;
-}
-
-.heraldic-action-btn.is-ready:active {
-  transform: scale(0.96);
-  filter: brightness(1.14);
-}
-
-@keyframes gold-sheen {
-  0% {
-    left: -70%;
-  }
-  38% {
-    left: 135%;
-  }
-  100% {
-    left: 135%;
-  }
-}
-
 .wax-seal-btn {
   position: relative;
   display: inline-flex;
@@ -261,31 +492,33 @@
   animation: crack-pulse 1.9s ease-in-out infinite;
 }
 
+/* Astrolabio izquierdo con resonancia al terreno */
 .astrolabe-base {
   position: relative;
-  width: 118px;
-  height: 118px;
+  width: 116px;
+  height: 116px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(14, 12, 22, 0.42) 0%, rgba(8, 7, 12, 0.12) 70%, transparent 100%);
-  border: 1px solid rgba(203, 184, 136, 0.3);
+  background: radial-gradient(circle, rgba(14, 12, 22, 0.42) 0%, rgba(8, 7, 12, 0.1) 70%, transparent 100%);
+  border: 1px solid var(--hud-thread);
   box-shadow:
     inset 0 0 0 6px rgba(8, 7, 12, 0.25),
     inset 0 0 0 7px rgba(203, 184, 136, 0.14);
   touch-action: none;
+  transition: border-color 0.35s ease, box-shadow 0.35s ease;
 }
 
 .astrolabe-knob {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 46px;
-  height: 46px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #2a2738 0%, #100e17 65%, #07060b 100%);
-  border: 1.5px solid rgba(230, 212, 163, 0.72);
+  border: 1.5px solid var(--hud-thread-strong);
   box-shadow:
-    0 5px 14px rgba(0, 0, 0, 0.8),
-    0 0 12px rgba(203, 184, 136, 0.22);
+    0 5px 14px rgba(0, 0, 0, 0.82),
+    0 0 14px var(--hud-glow);
   display: grid;
   place-items: center;
   pointer-events: none;
