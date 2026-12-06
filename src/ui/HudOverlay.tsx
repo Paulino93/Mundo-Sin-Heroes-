@@ -20,11 +20,9 @@ import {
   KeySigil,
   LanternSigil,
   MagicSigil,
-  MoonSigil,
   MushroomSigil,
   PickupSigil,
   StealthSigil,
-  SunSigil,
   TalkSigil,
   WaxSealMoodle,
   WeightSigil
@@ -46,7 +44,6 @@ interface HudProps {
   standingGround: TileGround;
   currentWeight: number;
   nearbyAction: NearbyAction | null;
-  hostileNear: boolean;
   isChased: boolean;
   canBarricadeDoor: boolean;
   nearCampfire: boolean;
@@ -60,7 +57,6 @@ interface HudProps {
   recipeStates: RecipeViewState[];
   onJoystickChange: (dx: number, dy: number) => void;
   onTriggerAction: () => void;
-  onAttack: () => void;
   onBarricadeDoor: () => void;
   onToggleSneak: () => void;
   onToggleLantern: () => void;
@@ -121,7 +117,6 @@ function polarToXY(cx: number, cy: number, r: number, deg: number) {
   };
 }
 
-// Dibuja un arco SVG desde startDeg hasta endDeg (sweep = 0 antihorario, 1 horario)
 function describeArc(
   cx: number,
   cy: number,
@@ -136,12 +131,10 @@ function describeArc(
   return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} ${sweep} ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
 }
 
-function arcLength(r: number, degSpan: number): number {
-  return (r * Math.abs(degSpan) * Math.PI) / 180;
-}
-
 function renderActionSigil(type?: NearbyAction['type']) {
   switch (type) {
+    case 'attack':
+      return <BladeSigil size={20} color="#ffe0e8" />;
     case 'door':
       return <KeySigil size={18} />;
     case 'unbarricade':
@@ -193,7 +186,6 @@ export function HudOverlay(props: HudProps) {
     standingGround,
     currentWeight,
     nearbyAction,
-    hostileNear,
     isChased,
     canBarricadeDoor,
     nearCampfire,
@@ -207,7 +199,6 @@ export function HudOverlay(props: HudProps) {
     recipeStates,
     onJoystickChange,
     onTriggerAction,
-    onAttack,
     onBarricadeDoor,
     onToggleSneak,
     onToggleLantern,
@@ -237,7 +228,6 @@ export function HudOverlay(props: HudProps) {
   const hour = (minutesOfDay / 60) % 24;
   const isNight = hour >= 18 || hour < 6;
 
-  // Progreso del astro (Sol 06:00-18:00, Luna 18:00-06:00) sobre el arco celeste
   const celestialProgress = isNight
     ? ((minutesOfDay >= 1080 ? minutesOfDay - 1080 : minutesOfDay + 360) % 720) / 720
     : Math.max(0, Math.min(1, (minutesOfDay - 360) / 720));
@@ -249,20 +239,16 @@ export function HudOverlay(props: HudProps) {
   const celDeg = celStart - celestialProgress * (celStart - celEnd);
   const orbPos = polarToXY(crownCx, crownCy, 174, celDeg);
 
-  // Arcos capilares concéntricos de los 4 estados vitales
+  // Arcos capilares concéntricos con longitud exacta (incluso en estado fracturado)
   const vitalStart = 119;
   const vitalEnd = 61;
   const vitalSpan = vitalStart - vitalEnd;
-  const healthPct = Math.max(0, Math.min(1, player.health / 100));
-  const vigorPct = Math.max(0, Math.min(1, (100 - player.hunger) / 100));
-  const energyPct = Math.max(0, Math.min(1, player.energy / 100));
-  const magicPct = Math.max(0, Math.min(1, player.magic / 100));
 
   const vitalRings = [
     {
       key: 'health',
       r: 185,
-      pct: healthPct,
+      pct: Math.max(0, Math.min(1, player.health / 100)),
       color: 'url(#grad-health)',
       width: 3.1,
       fractured: player.health < 40,
@@ -271,7 +257,7 @@ export function HudOverlay(props: HudProps) {
     {
       key: 'vigor',
       r: 193,
-      pct: vigorPct,
+      pct: Math.max(0, Math.min(1, (100 - player.hunger) / 100)),
       color: 'url(#grad-vigor)',
       width: 2.6,
       fractured: false,
@@ -280,7 +266,7 @@ export function HudOverlay(props: HudProps) {
     {
       key: 'energy',
       r: 201,
-      pct: energyPct,
+      pct: Math.max(0, Math.min(1, player.energy / 100)),
       color: 'url(#grad-energy)',
       width: 2.5,
       fractured: false,
@@ -289,7 +275,7 @@ export function HudOverlay(props: HudProps) {
     {
       key: 'magic',
       r: 209,
-      pct: magicPct,
+      pct: Math.max(0, Math.min(1, player.magic / 100)),
       color: 'url(#grad-eclipse)',
       width: player.magic > 18 ? 3.1 : 1.8,
       fractured: false,
@@ -297,7 +283,6 @@ export function HudOverlay(props: HudProps) {
     }
   ];
 
-  // Resonancia ambiental del HUD
   const resonanceClass = isChased
     ? 'hud-resonance-threat'
     : isSilenced
@@ -348,7 +333,6 @@ export function HudOverlay(props: HudProps) {
     onJoystickChange(0, 0);
   };
 
-  // Sellos de lacre activos (Moodles)
   const moodles: MoodleItem[] = [];
   if (player.health <= 75) {
     moodles.push({
@@ -407,13 +391,13 @@ export function HudOverlay(props: HudProps) {
     });
   }
 
-  // Coordenadas del Abanico Orbital (centro del medallón en 158, 158)
   const fanCx = 158;
   const fanCy = 158;
   const fanR = 94;
   const runeAngles = [174, 207, 240, 273];
   const runePositions = runeAngles.map((deg) => polarToXY(fanCx, fanCy, fanR, deg));
   const overloaded = currentWeight > player.maxWeight;
+  const actionIsCombat = nearbyAction?.type === 'attack';
   const actionIsArcane = nearbyAction?.type === 'rift' || nearbyAction?.type === 'stump';
 
   const joyAngleDeg = (Math.atan2(knob.y, knob.x) * 180) / Math.PI + 90;
@@ -422,7 +406,7 @@ export function HudOverlay(props: HudProps) {
 
   return (
     <div className={`hud-living-root ${resonanceClass}`}>
-      {/* ==================== LA CORONA DEL ECLIPSE (SUPERIOR CENTRAL) ==================== */}
+      {/* ==================== LA CORONA DEL ECLIPSE ==================== */}
       <div className="eclipse-crown-wrap">
         <svg
           width="100%"
@@ -458,10 +442,8 @@ export function HudOverlay(props: HudProps) {
             </radialGradient>
           </defs>
 
-          {/* Sombra etérea sin bordes rectos para legibilidad */}
           <ellipse cx="172" cy="36" rx="156" ry="52" fill="url(#crown-backdrop)" />
 
-          {/* Hilos de filigrana hacia las dos alas (Descanso y Crónica) */}
           <path
             className="magic-thread-path"
             d="M 42 31 Q 62 34 74 22"
@@ -477,7 +459,6 @@ export function HudOverlay(props: HudProps) {
             strokeWidth="1"
           />
 
-          {/* Riel del Arco Celeste */}
           <path
             className="magic-thread-path"
             d={describeArc(crownCx, crownCy, 174, celStart, celEnd, 0)}
@@ -486,7 +467,6 @@ export function HudOverlay(props: HudProps) {
             strokeWidth="1.25"
           />
 
-          {/* Estela luminosa recorrida por el Sol o la Luna */}
           <path
             d={describeArc(crownCx, crownCy, 174, celStart, celDeg, 0)}
             fill="none"
@@ -495,7 +475,6 @@ export function HudOverlay(props: HudProps) {
             strokeLinecap="round"
           />
 
-          {/* Muescas astronómicas (Alba, Cenit, Ocaso) */}
           {[124, 90, 56].map((deg) => {
             const p1 = polarToXY(crownCx, crownCy, 170, deg);
             const p2 = polarToXY(crownCx, crownCy, 178, deg);
@@ -512,42 +491,40 @@ export function HudOverlay(props: HudProps) {
             );
           })}
 
-          {/* Los 4 Arcos Capilares Concéntricos (Salud, Vigor, Aliento, Eclipse) */}
           {vitalRings.map((ring) => {
-            const pathD = describeArc(crownCx, crownCy, ring.r, vitalStart, vitalEnd, 0);
-            const len = arcLength(ring.r, vitalSpan);
-            const offset = len * (1 - ring.pct);
+            const fullPath = describeArc(crownCx, crownCy, ring.r, vitalStart, vitalEnd, 0);
+            const fillEndDeg = vitalStart - vitalSpan * ring.pct;
+            const fillPath =
+              ring.pct > 0.01
+                ? describeArc(crownCx, crownCy, ring.r, vitalStart, fillEndDeg, 0)
+                : '';
+
             return (
               <g key={ring.key}>
-                {/* Surco obsidiana */}
                 <path
-                  d={pathD}
+                  d={fullPath}
                   fill="none"
                   stroke="rgba(6, 5, 11, 0.78)"
                   strokeWidth={ring.width + 2}
                   strokeLinecap="round"
                 />
-                {/* Hilo vacío */}
                 <path
-                  d={pathD}
+                  d={fullPath}
                   fill="none"
                   stroke="rgba(203, 184, 136, 0.14)"
                   strokeWidth={ring.width}
                   strokeLinecap="round"
                 />
-                {/* Fluido / tinta viva */}
-                {ring.pct > 0.01 && (
+                {fillPath && (
                   <path
-                    d={pathD}
+                    d={fillPath}
                     fill="none"
                     stroke={ring.color}
                     strokeWidth={ring.width}
                     strokeLinecap="round"
                     className={ring.fractured ? 'vital-arc-fractured' : undefined}
-                    strokeDasharray={ring.fractured ? '7 4 3 4' : `${len}`}
-                    strokeDashoffset={ring.fractured ? 0 : offset}
+                    strokeDasharray={ring.fractured ? '6 4 2 4' : undefined}
                     style={{
-                      transition: 'stroke-dashoffset 0.3s ease',
                       filter: ring.glow ? 'drop-shadow(0 0 6px rgba(192, 108, 255, 0.85))' : undefined
                     }}
                   />
@@ -556,7 +533,6 @@ export function HudOverlay(props: HudProps) {
             );
           })}
 
-          {/* Vapor del Eclipse filtrándose cuando la saturación mágica supera 35 */}
           {player.magic > 35 && (
             <path
               d={describeArc(crownCx, crownCy, 213, 115, 65, 0)}
@@ -568,7 +544,6 @@ export function HudOverlay(props: HudProps) {
             />
           )}
 
-          {/* Astro vivo viajando por el arco (Sol dorado o Media Luna lunar) */}
           <g transform={`translate(${orbPos.x.toFixed(1)}, ${orbPos.y.toFixed(1)})`}>
             <circle
               r="9"
@@ -588,7 +563,6 @@ export function HudOverlay(props: HudProps) {
           </g>
         </svg>
 
-        {/* Reloj Central (tocar para desplegar valores exactos) */}
         <button
           onClick={(e) => {
             e.stopPropagation();
@@ -627,7 +601,6 @@ export function HudOverlay(props: HudProps) {
           </span>
         </button>
 
-        {/* Ala izquierda: Descansar 2h */}
         <button
           className={`crown-wing-btn ${nearCampfire ? 'is-active' : ''}`}
           style={{ left: 10 }}
@@ -641,7 +614,6 @@ export function HudOverlay(props: HudProps) {
           <span className="crown-wing-tag">2H</span>
         </button>
 
-        {/* Ala derecha: Crónica, Chunk y FPS */}
         <button
           className={`crown-wing-btn ${showChronicleMeta ? 'is-active' : ''}`}
           style={{ right: 10 }}
@@ -657,7 +629,6 @@ export function HudOverlay(props: HudProps) {
         </button>
       </div>
 
-      {/* DESPLEGABLE DE LECTURA NUMÉRICA DE ARCOS */}
       {showVitalDetails && modalMode === 'none' && (
         <div
           className="eclipse-parchment"
@@ -692,7 +663,6 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
-      {/* DESPLEGABLE DE CRÓNICA (CHUNK / FPS / REINICIAR) */}
       {showChronicleMeta && modalMode === 'none' && (
         <div
           className="eclipse-parchment"
@@ -736,7 +706,7 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
-      {/* ==================== NODOS ORBITALES DE LACRE (MOODLES) ==================== */}
+      {/* ==================== NODOS DE LACRE (MOODLES) ==================== */}
       {moodles.length > 0 && (
         <div
           style={{
@@ -750,7 +720,6 @@ export function HudOverlay(props: HudProps) {
             pointerEvents: 'auto'
           }}
         >
-          {/* Hilo vertical dorado conectando los sellos */}
           {moodles.length > 1 && (
             <div
               style={{
@@ -797,7 +766,7 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
-      {/* ==================== AVISO NARRATIVO (DEBAJO DE LA CORONA) ==================== */}
+      {/* ==================== AVISO NARRATIVO ==================== */}
       {statusMessage && !showChronicleMeta && !showVitalDetails && (
         <div
           style={{
@@ -823,7 +792,7 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
-      {/* ==================== ASTROLABIO IZQUIERDO (SENSIBLE AL TERRENO) ==================== */}
+      {/* ==================== ASTROLABIO IZQUIERDO ==================== */}
       {modalMode === 'none' && player.health > 0 && (
         <div
           ref={joyRef}
@@ -847,7 +816,6 @@ export function HudOverlay(props: HudProps) {
             viewBox="0 0 116 116"
             style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
           >
-            {/* Anillo interior resonante con el terreno pisado */}
             <circle
               cx="58"
               cy="58"
@@ -857,6 +825,7 @@ export function HudOverlay(props: HudProps) {
               strokeWidth="1.2"
               strokeDasharray="4 6"
               className="orbital-ring-spin"
+              style={{ transformOrigin: '58px 58px' }}
             />
             <g stroke="var(--hud-thread)" strokeWidth="1.2">
               <line x1="58" y1="3" x2="58" y2="11" />
@@ -887,58 +856,38 @@ export function HudOverlay(props: HudProps) {
         </div>
       )}
 
-      {/* ==================== ACCIONES CONTEXTUALES DE COMBATE / BARRICADA ==================== */}
-      {modalMode === 'none' && player.health > 0 && (hostileNear || canBarricadeDoor) && (
+      {/* ==================== BARRICADA DE PUERTA ==================== */}
+      {modalMode === 'none' && player.health > 0 && canBarricadeDoor && (
         <div
           style={{
             position: 'absolute',
             bottom: 222,
             right: 14,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'flex-end',
-            gap: 8,
             pointerEvents: 'none'
           }}
         >
-          {hostileNear && (
-            <button
-              className="orbital-bloom-btn is-crimson"
-              onClick={(e) => {
-                e.stopPropagation();
-                onAttack();
-              }}
-            >
-              <BladeSigil size={15} />
-              <span>Asestar golpe</span>
-            </button>
-          )}
-          {canBarricadeDoor && (
-            <button
-              className="orbital-bloom-btn is-amber"
-              onClick={(e) => {
-                e.stopPropagation();
-                onBarricadeDoor();
-              }}
-            >
-              <BarricadeSigil size={14} />
-              <span>Atrancar</span>
-            </button>
-          )}
+          <button
+            className="orbital-bloom-btn is-amber"
+            onClick={(e) => {
+              e.stopPropagation();
+              onBarricadeDoor();
+            }}
+          >
+            <BarricadeSigil size={14} />
+            <span>Atrancar</span>
+          </button>
         </div>
       )}
 
-      {/* ==================== ABANICO ORBITAL DEL PULGAR (INFERIOR DERECHO) ==================== */}
+      {/* ==================== ABANICO ORBITAL DEL PULGAR ==================== */}
       {modalMode === 'none' && player.health > 0 && (
         <div className="orbital-fan-wrap">
-          {/* Hilos de conexión orbital que se dibujan solos */}
           <svg
             width="214"
             height="214"
             viewBox="0 0 214 214"
             style={{ position: 'absolute', inset: 0, overflow: 'visible', pointerEvents: 'none' }}
           >
-            {/* Arco orbital enlazando las 4 runas satélite */}
             <path
               className="magic-thread-path"
               d={describeArc(fanCx, fanCy, fanR, 174, 273, 1)}
@@ -947,7 +896,6 @@ export function HudOverlay(props: HudProps) {
               strokeWidth="1.15"
             />
 
-            {/* Filamentos radiales hacia el Medallón Central */}
             {runePositions.map((pos, idx) => (
               <line
                 key={idx}
@@ -962,22 +910,27 @@ export function HudOverlay(props: HudProps) {
               />
             ))}
 
-            {/* Anillo rúnico giratorio cuando hay objetivo enlazado */}
             {nearbyAction && (
               <circle
                 cx={fanCx}
                 cy={fanCy}
                 r="45"
                 fill="none"
-                stroke={actionIsArcane ? 'rgba(204, 134, 255, 0.78)' : 'var(--hud-thread-strong)'}
-                strokeWidth="1.2"
+                stroke={
+                  actionIsCombat
+                    ? 'rgba(236, 84, 118, 0.88)'
+                    : actionIsArcane
+                      ? 'rgba(204, 134, 255, 0.78)'
+                      : 'var(--hud-thread-strong)'
+                }
+                strokeWidth="1.25"
                 strokeDasharray="6 5 2 5"
                 className="orbital-ring-spin"
+                style={{ transformOrigin: `${fanCx}px ${fanCy}px` }}
               />
             )}
           </svg>
 
-          {/* Runa 1 (174°): Sigilo */}
           <button
             className={`orbital-rune-btn ${player.sneaking ? 'is-lunar' : ''}`}
             style={{ left: runePositions[0].x, top: runePositions[0].y }}
@@ -991,7 +944,6 @@ export function HudOverlay(props: HudProps) {
             <span className="orbital-rune-caption">Sigilo</span>
           </button>
 
-          {/* Runa 2 (207°): Farol */}
           <button
             className={`orbital-rune-btn ${player.lanternOn ? 'is-amber' : ''}`}
             style={{ left: runePositions[1].x, top: runePositions[1].y }}
@@ -1005,7 +957,6 @@ export function HudOverlay(props: HudProps) {
             <span className="orbital-rune-caption">Farol</span>
           </button>
 
-          {/* Runa 3 (240°): Oficios y Trazos */}
           <button
             className="orbital-rune-btn"
             style={{ left: runePositions[2].x, top: runePositions[2].y }}
@@ -1019,7 +970,6 @@ export function HudOverlay(props: HudProps) {
             <span className="orbital-rune-caption">Trazos</span>
           </button>
 
-          {/* Runa 4 (273°): Mochila (se hunde 4px si hay sobrecarga física) */}
           <button
             className={`orbital-rune-btn ${overloaded ? 'is-heavy' : ''}`}
             style={{
@@ -1041,10 +991,10 @@ export function HudOverlay(props: HudProps) {
             </span>
           </button>
 
-          {/* Medallón Central de Acción Contextual */}
+          {/* Medallón Central Unificado (Combate + Recolección + Interacción) */}
           <button
             className={`action-medallion-btn ${nearbyAction ? 'is-ready' : ''} ${
-              actionIsArcane ? 'is-arcane' : ''
+              actionIsCombat ? 'is-combat' : actionIsArcane ? 'is-arcane' : ''
             }`}
             disabled={!nearbyAction}
             onClick={(e) => {
@@ -1054,15 +1004,26 @@ export function HudOverlay(props: HudProps) {
             aria-label={nearbyAction ? nearbyAction.label : 'Sin objeto'}
           >
             <WaxSealMoodle
-              severity={actionIsArcane ? 'arcane' : nearbyAction ? 'seal' : 'lunar'}
+              severity={
+                actionIsCombat
+                  ? 'danger'
+                  : actionIsArcane
+                    ? 'arcane'
+                    : nearbyAction
+                      ? 'seal'
+                      : 'lunar'
+              }
               size={nearbyAction ? 50 : 38}
             >
               {renderActionSigil(nearbyAction?.type)}
             </WaxSealMoodle>
           </button>
 
-          {/* Cinta dorada efímera solo cuando existe un objetivo enlazado */}
-          {nearbyAction && <div className="action-ribbon">{nearbyAction.label}</div>}
+          {nearbyAction && (
+            <div className={`action-ribbon ${actionIsCombat ? 'is-combat' : ''}`}>
+              {nearbyAction.label}
+            </div>
+          )}
         </div>
       )}
 
