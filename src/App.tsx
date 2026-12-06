@@ -13,6 +13,20 @@ import { WorldManager, worldToChunk } from './engine/world';
 import { EntityManager } from './engine/entities';
 import { getRockVariant } from './engine/sprites';
 import {
+  advanceMacroDay,
+  applyTradeImpactToRegion,
+  clearMacroState,
+  createInitialMacroState,
+  getRegionAtChunk,
+  getRegionById,
+  getRegionWorldCenter,
+  getSellPriceInRegion,
+  loadMacroState,
+  saveMacroState,
+  type MacroState,
+  type TradeOffer
+} from './engine/macro';
+import {
   canCraftRecipe,
   consumeMaterials,
   countAvailableItem,
@@ -59,7 +73,8 @@ function createInitialSnapshot(): WorldSnapshot {
           kind: 'herb',
           healthRestore: 32,
           qty: 1
-        }
+        },
+        { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 10 }
       ]
     }
   };
@@ -94,6 +109,10 @@ function calcWeight(items: Item[]): number {
   return items.reduce((sum, it) => sum + it.weight * it.qty, 0);
 }
 
+function countCoins(items: Item[]): number {
+  return items.filter((i) => i.id === 'coins').reduce((sum, i) => sum + i.qty, 0);
+}
+
 function addItemToList(list: Item[], incoming: Item, qty = 1): Item[] {
   const idx = list.findIndex((i) => i.id === incoming.id);
   if (idx >= 0) {
@@ -102,13 +121,20 @@ function addItemToList(list: Item[], incoming: Item, qty = 1): Item[] {
   return [...list, { ...incoming, qty }];
 }
 
-function removeOneFromList(list: Item[], id: string): { next: Item[]; removed: Item | null } {
+function removeQtyFromList(
+  list: Item[],
+  id: string,
+  qtyToRemove: number
+): { next: Item[]; removed: Item | null } {
+  let remaining = qtyToRemove;
   let removed: Item | null = null;
   const next: Item[] = [];
   for (const it of list) {
-    if (it.id === id && !removed) {
+    if (it.id === id && remaining > 0) {
+      const take = Math.min(it.qty, remaining);
+      remaining -= take;
       removed = it;
-      if (it.qty > 1) next.push({ ...it, qty: it.qty - 1 });
+      if (it.qty - take > 0) next.push({ ...it, qty: it.qty - take });
     } else {
       next.push(it);
     }
@@ -125,7 +151,10 @@ function hasClearStrikePath(
 ): boolean {
   for (let i = 1; i <= 4; i++) {
     const t = i / 5;
-    const tile = world.getTileIfLoaded(Math.floor(x0 + (x1 - x0) * t), Math.floor(y0 + (y1 - y0) * t));
+    const tile = world.getTileIfLoaded(
+      Math.floor(x0 + (x1 - x0) * t),
+      Math.floor(y0 + (y1 - y0) * t)
+    );
     if (!tile) return false;
     if (tile.obj === 'wall' || tile.obj === 'wood_wall' || tile.obj === 'door_closed') {
       return false;
@@ -135,10 +164,12 @@ function hasClearStrikePath(
 }
 
 export default function App() {
+  const initialSnap = useRef<WorldSnapshot>(loadSnapshot());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const worldRef = useRef<WorldManager>(new WorldManager());
   const entitiesRef = useRef<EntityManager>(new EntityManager());
-  const stateRef = useRef<WorldSnapshot>(loadSnapshot());
+  const stateRef = useRef<WorldSnapshot>(initialSnap.current);
+  const macroRef = useRef<MacroState>(loadMacroState(initialSnap.current.day));
 
   const joyRef = useRef({ dx: 0, dy: 0 });
   const keysRef = useRef<Set<string>>(new Set());
@@ -160,11 +191,14 @@ export default function App() {
   const [hudTick, setHudTick] = useState(0);
   const [fps, setFps] = useState(0);
   const [nearbyAction, setNearbyAction] = useState<NearbyAction | null>(null);
-  const [modalMode, setModalMode] = useState<'none' | 'inventory' | 'chest' | 'dialogue' | 'craft'>(
-    'none'
-  );
+  const [modalMode, setModalMode] = useState<
+    'none' | 'inventory' | 'chest' | 'dialogue' | 'craft' | 'codex' | 'trade'
+  >('none');
   const [dialogueState, setDialogueState] = useState({ speaker: '', text: '' });
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [tradeState, setTradeState] = useState<{ npcName: string; regionId: string } | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(
+    'Abre el Códice arriba a la izquierda para ver los asentamientos'
+  );
 
   const modalModeRef = useRef(modalMode);
   modalModeRef.current = modalMode;
@@ -173,10 +207,16 @@ export default function App() {
     setStatusMessage(msg);
     window.setTimeout(() => {
       setStatusMessage((curr) => (curr === msg ? null : curr));
-    }, 3200);
+    }, 3400);
   };
 
-  const emitNoise = (x: number, y: number, maxRadius: number, alpha: number, forceColor?: string) => {
+  const emitNoise = (
+    x: number,
+    y: number,
+    maxRadius: number,
+    alpha: number,
+    forceColor?: string
+  ) => {
     if (worldRef.current.isSilencedAt(x, y) && !forceColor) {
       ripplesRef.current.push({
         x,
@@ -208,7 +248,28 @@ export default function App() {
     } catch {
       // noop
     }
+    saveMacroState(macroRef.current);
     worldRef.current.saveAllActive(stateRef.current.totalMinutes);
+  };
+
+  const syncMacroAndDiscovery = () => {
+    const snap = stateRef.current;
+    const macro = macroRef.current;
+
+    if (snap.day > macro.lastSimulatedDay) {
+      const news = advanceMacroDay(macro, snap.day);
+      if (news.length > 0) {
+        notify(`Códice: ${news[0].text}`);
+      }
+    }
+
+    const { cx, cy } = worldToChunk(snap.player.x, snap.player.y);
+    const region = getRegionAtChunk(cx, cy, macro);
+    if (region && !region.discovered) {
+      region.discovered = true;
+      saveMacroState(macro);
+      notify(`Descubriste ${region.name} — ${region.subtitle}`);
+    }
   };
 
   const findAdjacentClosedDoor = (player: PlayerState): { tx: number; ty: number } | null => {
@@ -233,7 +294,6 @@ export default function App() {
   const findNearbyAction = (player: PlayerState): NearbyAction | null => {
     const world = worldRef.current;
 
-    // 1. Prioridad máxima: enemigo hostil en alcance despejado (combate unificado)
     const hostile = entitiesRef.current.findClosestHostile(player.x, player.y, 2.35);
     if (hostile && hasClearStrikePath(world, player.x, player.y, hostile.x, hostile.y)) {
       return {
@@ -245,23 +305,24 @@ export default function App() {
       };
     }
 
-    // 2. Diálogo con aldeano cercano
     for (const e of entitiesRef.current.entities) {
-      if (e.kind === 'villager') {
+      if (e.kind === 'villager' || e.kind === 'merchant') {
         const d = Math.hypot(e.x - player.x, e.y - player.y);
-        if (d <= 2.2) {
+        if (d <= 2.3) {
           return {
             tx: Math.floor(e.x),
             ty: Math.floor(e.y),
             type: 'talk',
-            label: `Hablar: ${e.name.split(',')[0]}`,
+            label:
+              e.kind === 'merchant'
+                ? `Trocar: ${e.name.split(',')[0]}`
+                : `Hablar: ${e.name.split(',')[0]}`,
             entityId: e.id
           };
         }
       }
     }
 
-    // 3. Objetos, recolección y estructuras
     const ptx = Math.floor(player.x);
     const pty = Math.floor(player.y);
     const lookX = player.x + Math.cos(player.lookAngle) * 0.7;
@@ -393,7 +454,7 @@ export default function App() {
 
     let hitSomething = false;
     for (const e of [...entitiesRef.current.entities]) {
-      if (e.kind === 'villager') continue;
+      if (e.kind === 'villager' || e.kind === 'merchant') continue;
       const dx = e.x - p.x;
       const dy = e.y - p.y;
       const d = Math.hypot(dx, dy);
@@ -457,6 +518,43 @@ export default function App() {
     world.markDirty(doorPos.tx, doorPos.ty);
     emitNoise(doorPos.tx + 0.5, doorPos.ty + 0.5, 5.4, 0.78);
     notify(`Puerta atrancada (${tile.barricade}/3 trabas)`);
+    persistAll();
+    setHudTick((t) => t + 1);
+  };
+
+  const handleBuyOffer = (offer: TradeOffer) => {
+    const p = stateRef.current.player;
+    if (countCoins(p.inventory) < offer.buyPrice) {
+      notify('No llevas suficientes monedas imperiales');
+      return;
+    }
+    const { next } = removeQtyFromList(p.inventory, 'coins', offer.buyPrice);
+    p.inventory = addItemToList(next, { ...offer.item, qty: 1 }, 1);
+    notify(`Compraste ${offer.item.name} (-${offer.buyPrice} monedas)`);
+    persistAll();
+    setHudTick((t) => t + 1);
+  };
+
+  const handleSellItem = (itemId: string) => {
+    if (!tradeState || itemId === 'coins') return;
+    const region = getRegionById(macroRef.current, tradeState.regionId);
+    if (!region) return;
+    const p = stateRef.current.player;
+    const existing = p.inventory.find((i) => i.id === itemId);
+    if (!existing) return;
+
+    const { price } = getSellPriceInRegion(existing, region);
+    const { next, removed } = removeQtyFromList(p.inventory, itemId, 1);
+    if (!removed) return;
+
+    p.inventory = addItemToList(
+      next,
+      { id: 'coins', name: 'Monedas imperiales', weight: 0.02, kind: 'misc', qty: 1 },
+      price
+    );
+
+    const impactMsg = applyTradeImpactToRegion(region, removed);
+    notify(impactMsg ?? `Vendiste ${removed.name} (+${price} monedas)`);
     persistAll();
     setHudTick((t) => t + 1);
   };
@@ -566,6 +664,13 @@ export default function App() {
     if (action.type === 'talk' && action.entityId) {
       const npc = entitiesRef.current.entities.find((e) => e.id === action.entityId);
       if (!npc) return;
+
+      if (npc.kind === 'merchant' && npc.regionId) {
+        setTradeState({ npcName: npc.name, regionId: npc.regionId });
+        setModalMode('trade');
+        return;
+      }
+
       let text = npc.dialogue ?? 'Los caminos están silenciosos.';
       if (!npc.gaveGift) {
         npc.gaveGift = true;
@@ -765,6 +870,9 @@ export default function App() {
       if (k === 'c') {
         setModalMode((m) => (m === 'craft' ? 'none' : 'craft'));
       }
+      if (k === 'm') {
+        setModalMode((m) => (m === 'codex' ? 'none' : 'codex'));
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => keysRef.current.delete(e.key.toLowerCase());
     window.addEventListener('keydown', onKeyDown);
@@ -900,7 +1008,7 @@ export default function App() {
           p.health = Math.max(0, p.health - dt * 2.5);
         }
 
-        entMgr.update(dt, timeSec, world, p, {
+        entMgr.update(dt, timeSec, world, p, macroRef.current, {
           onPlayerHit: (dmg, sourceName) => {
             p.health = Math.max(0, p.health - dmg);
             attackArcsRef.current.push({
@@ -989,6 +1097,9 @@ export default function App() {
         }
       }
 
+      const trackedRegion = getRegionById(macroRef.current, macroRef.current.trackedRegionId);
+      const trackedTarget = trackedRegion ? getRegionWorldCenter(trackedRegion) : null;
+
       renderGame(
         ctx,
         window.innerWidth,
@@ -1002,6 +1113,7 @@ export default function App() {
         attackArcsRef.current,
         nearbyActionRef.current,
         modalModeRef.current === 'none',
+        trackedTarget,
         snap.minutesOfDay,
         snap.totalMinutes,
         timeSec
@@ -1011,6 +1123,7 @@ export default function App() {
       if (hudAccum >= 0.4) {
         hudAccum = 0;
         world.tickActiveWorld(snap.totalMinutes);
+        syncMacroAndDiscovery();
         setHudTick((t) => t + 1);
       }
 
@@ -1065,7 +1178,7 @@ export default function App() {
   const handleUseItem = (itemId: string) => {
     const snap = stateRef.current;
     const p = snap.player;
-    const { next, removed } = removeOneFromList(p.inventory, itemId);
+    const { next, removed } = removeQtyFromList(p.inventory, itemId, 1);
     if (!removed) return;
     p.inventory = next;
     if (removed.healthRestore) p.health = Math.min(100, p.health + removed.healthRestore);
@@ -1086,7 +1199,7 @@ export default function App() {
 
   const handleDropItem = (itemId: string) => {
     const p = stateRef.current.player;
-    const { next, removed } = removeOneFromList(p.inventory, itemId);
+    const { next, removed } = removeQtyFromList(p.inventory, itemId, 1);
     if (!removed) return;
     p.inventory = next;
     worldRef.current.dropGroundItem(Math.floor(p.x), Math.floor(p.y), { ...removed, qty: 1 });
@@ -1098,7 +1211,7 @@ export default function App() {
   const handleTakeFromChest = (itemId: string) => {
     const tile = getActiveChestTile();
     if (!tile || !tile.items) return;
-    const { next, removed } = removeOneFromList(tile.items, itemId);
+    const { next, removed } = removeQtyFromList(tile.items, itemId, 1);
     if (!removed) return;
     tile.items = next;
     stateRef.current.player.inventory = addItemToList(stateRef.current.player.inventory, removed);
@@ -1113,7 +1226,7 @@ export default function App() {
     const tile = getActiveChestTile();
     if (!tile) return;
     const p = stateRef.current.player;
-    const { next, removed } = removeOneFromList(p.inventory, itemId);
+    const { next, removed } = removeQtyFromList(p.inventory, itemId, 1);
     if (!removed) return;
     p.inventory = next;
     tile.items = addItemToList(tile.items ?? [], removed);
@@ -1142,6 +1255,7 @@ export default function App() {
     snap.player.magic = Math.max(0, snap.player.magic - 10);
     snap.player.health = Math.min(100, snap.player.health + (nearFire ? 16 : 8));
     worldRef.current.tickActiveWorld(snap.totalMinutes);
+    syncMacroAndDiscovery();
     notify(nearFire ? 'Descansaste 2h junto al calor de la hoguera' : 'Descansaste 2 horas');
     persistAll();
     setHudTick((t) => t + 1);
@@ -1163,15 +1277,18 @@ export default function App() {
   const handleResetWorld = () => {
     worldRef.current.clearAllSaved();
     entitiesRef.current.reset();
+    clearMacroState();
     try {
       localStorage.removeItem(SNAPSHOT_KEY);
     } catch {
       // noop
     }
     stateRef.current = createInitialSnapshot();
+    macroRef.current = createInitialMacroState(1);
     lastVisRef.current.force = true;
     nearbyActionRef.current = null;
     setNearbyAction(null);
+    setTradeState(null);
     setModalMode('none');
     notify('Nueva crónica sellada');
     setHudTick((t) => t + 1);
@@ -1182,6 +1299,7 @@ export default function App() {
   const p = snap.player;
   const world = worldRef.current;
   const chunkCoord = worldToChunk(p.x, p.y);
+  const currentRegion = getRegionAtChunk(chunkCoord.cx, chunkCoord.cy, macroRef.current);
   const standingGround = world.getTileIfLoaded(Math.floor(p.x), Math.floor(p.y))?.ground ?? 'grass';
   const activeChestItems = modalMode === 'chest' ? (getActiveChestTile()?.items ?? []) : [];
   const nearCampfire = world.hasLitCampfireNear(p.x, p.y);
@@ -1192,6 +1310,10 @@ export default function App() {
     modalMode === 'none' &&
     findAdjacentClosedDoor(p) !== null &&
     countAvailableItem(p, world, 'wood_log') >= 1;
+
+  const activeTradeRegion = tradeState
+    ? getRegionById(macroRef.current, tradeState.regionId)
+    : null;
 
   const recipeStates: RecipeViewState[] =
     modalMode === 'craft'
@@ -1222,7 +1344,9 @@ export default function App() {
         fps={fps}
         chunkCoord={{ cx: chunkCoord.cx, cy: chunkCoord.cy }}
         loadedChunks={world.getLoadedChunkCount()}
+        currentRegionName={currentRegion?.name ?? null}
         player={p}
+        playerCoins={countCoins(p.inventory)}
         standingGround={standingGround}
         currentWeight={calcWeight(p.inventory)}
         nearbyAction={nearbyAction}
@@ -1235,6 +1359,9 @@ export default function App() {
         modalMode={modalMode}
         dialogueSpeaker={dialogueState.speaker}
         dialogueText={dialogueState.text}
+        tradeNpcName={tradeState?.npcName ?? ''}
+        tradeRegion={activeTradeRegion}
+        macroState={macroRef.current}
         chestItems={activeChestItems}
         recipeStates={recipeStates}
         onJoystickChange={(dx, dy) => {
@@ -1255,6 +1382,16 @@ export default function App() {
         onRest={handleRest}
         onOpenInventory={() => setModalMode('inventory')}
         onOpenCraft={() => setModalMode('craft')}
+        onOpenCodex={() => setModalMode('codex')}
+        onTrackRegion={(regionId) => {
+          macroRef.current.trackedRegionId = regionId;
+          saveMacroState(macroRef.current);
+          const reg = getRegionById(macroRef.current, regionId);
+          notify(reg ? `Rumbo sellado hacia ${reg.name}` : 'Rumbo liberado');
+          setHudTick((t) => t + 1);
+        }}
+        onBuyOffer={handleBuyOffer}
+        onSellItem={handleSellItem}
         onExecuteRecipe={handleExecuteRecipe}
         onCloseModal={() => setModalMode('none')}
         onUseItem={handleUseItem}
