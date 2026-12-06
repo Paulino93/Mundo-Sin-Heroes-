@@ -1,4 +1,4 @@
-import type { AttackArc, Entity, NoiseRipple, PlayerState, TileEdictType } from './types';
+import type { AttackArc, Entity, NoiseRipple, PlayerState, Tile, TileEdictType } from './types';
 import type { WorldManager } from './world';
 import { CONE_HALF_ANGLE, TILE_H, TILE_W, tileKey, worldToIso } from './vision';
 import { getRockVariant, getSpriteAtlas, tileHash, type Sprite } from './sprites';
@@ -42,6 +42,18 @@ function drawSprite(ctx: CanvasRenderingContext2D, sp: Sprite, sx: number, sy: n
   ctx.drawImage(sp.canvas, Math.round(sx - sp.ax), Math.round(sy - sp.ay));
 }
 
+function isBridge(t: Tile | null): boolean {
+  return Boolean(t && t.ground === 'wood_floor' && !t.roomId);
+}
+
+function isLand(t: Tile | null): boolean {
+  return Boolean(t && t.ground !== 'water' && !isBridge(t));
+}
+
+function isWaterSurface(t: Tile | null): boolean {
+  return Boolean(t && (t.ground === 'water' || isBridge(t)));
+}
+
 function getNightOverlayAlpha(minutesOfDay: number): number {
   const hour = minutesOfDay / 60;
   if (hour >= 7 && hour <= 17) return 0.08;
@@ -56,6 +68,351 @@ function getFireflyVisibility(minutesOfDay: number): number {
   if (hour >= 17 && hour < 19) return 0.25 + ((hour - 17) / 2) * 0.75;
   if (hour >= 5.5 && hour < 7.5) return 1.0 - ((hour - 5.5) / 2) * 0.75;
   return 0.24;
+}
+
+/* ==================== ORILLAS ORGÁNICAS, TALUDES Y REDONDEO DE AGUA ==================== */
+
+function drawWaterShoreline(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  nLand: boolean,
+  eLand: boolean,
+  sLand: boolean,
+  wLand: boolean
+) {
+  const hw = TILE_W / 2;
+  const hh = TILE_H / 2;
+  const bankH = 5;
+
+  // 1. Talud vertical de tierra en bordes superiores (N y W)
+  if (nLand) {
+    // Cara de tierra descendiendo al agua (Top -> Right)
+    ctx.fillStyle = '#2d231b';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - hh - 0.5);
+    ctx.lineTo(sx + hw + 0.5, sy);
+    ctx.lineTo(sx + hw + 0.5, sy + bankH);
+    ctx.quadraticCurveTo(sx + hw * 0.5, sy - hh * 0.5 + bankH + 1.5, sx, sy - hh + bankH);
+    ctx.closePath();
+    ctx.fill();
+
+    // Labio superior orgánico de barro
+    ctx.fillStyle = '#3c3024';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - hh - 0.5);
+    ctx.lineTo(sx + hw + 0.5, sy);
+    ctx.quadraticCurveTo(sx + hw * 0.45, sy - hh * 0.45 + 2.8, sx, sy - hh + 2.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Espuma sutil al pie del talud
+    ctx.strokeStyle = 'rgba(176, 222, 240, 0.24)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(sx + 4, sy - hh + bankH + 2.5);
+    ctx.quadraticCurveTo(sx + hw * 0.5, sy - hh * 0.5 + bankH + 3.8, sx + hw - 4, sy + bankH + 1.2);
+    ctx.stroke();
+  }
+
+  if (wLand) {
+    // Cara de tierra iluminada (Left -> Top)
+    ctx.fillStyle = '#382c22';
+    ctx.beginPath();
+    ctx.moveTo(sx - hw - 0.5, sy);
+    ctx.lineTo(sx, sy - hh - 0.5);
+    ctx.lineTo(sx, sy - hh + bankH);
+    ctx.quadraticCurveTo(sx - hw * 0.5, sy - hh * 0.5 + bankH + 1.5, sx - hw - 0.5, sy + bankH);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#47392b';
+    ctx.beginPath();
+    ctx.moveTo(sx - hw - 0.5, sy);
+    ctx.lineTo(sx, sy - hh - 0.5);
+    ctx.lineTo(sx, sy - hh + 2.2);
+    ctx.quadraticCurveTo(sx - hw * 0.45, sy - hh * 0.45 + 2.8, sx - hw - 0.5, sy + 2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(176, 222, 240, 0.24)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(sx - hw + 4, sy + bankH + 1.2);
+    ctx.quadraticCurveTo(sx - hw * 0.5, sy - hh * 0.5 + bankH + 3.8, sx - 4, sy - hh + bankH + 2.5);
+    ctx.stroke();
+  }
+
+  // 2. Orilla curva suave en bordes frontales (E y S)
+  if (eLand) {
+    ctx.fillStyle = '#33281f';
+    ctx.beginPath();
+    ctx.moveTo(sx + hw + 0.5, sy);
+    ctx.lineTo(sx, sy + hh + 0.5);
+    ctx.quadraticCurveTo(sx + hw * 0.44, sy + hh * 0.44 - 2.6, sx + hw + 0.5, sy);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(164, 214, 236, 0.2)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(sx + hw - 6, sy + 1.5);
+    ctx.quadraticCurveTo(sx + hw * 0.42, sy + hh * 0.42 - 3.6, sx + 5, sy + hh - 3.5);
+    ctx.stroke();
+  }
+
+  if (sLand) {
+    ctx.fillStyle = '#372b21';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy + hh + 0.5);
+    ctx.lineTo(sx - hw - 0.5, sy);
+    ctx.quadraticCurveTo(sx - hw * 0.44, sy + hh * 0.44 - 2.6, sx, sy + hh + 0.5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(164, 214, 236, 0.2)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(sx - 5, sy + hh - 3.5);
+    ctx.quadraticCurveTo(sx - hw * 0.42, sy + hh * 0.42 - 3.6, sx - hw + 6, sy + 1.5);
+    ctx.stroke();
+  }
+
+  // 3. Redondeo de esquinas interiores cóncavas (elimina ángulos rectos del agua)
+  ctx.fillStyle = '#362a20';
+  if (nLand && wLand) {
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - hh - 0.5);
+    ctx.lineTo(sx + 15, sy - 8.5);
+    ctx.quadraticCurveTo(sx, sy - 4, sx - 15, sy - 8.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (nLand && eLand) {
+    ctx.beginPath();
+    ctx.moveTo(sx + hw + 0.5, sy);
+    ctx.lineTo(sx + 16, sy - 8);
+    ctx.quadraticCurveTo(sx + 14, sy, sx + 16, sy + 8);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (eLand && sLand) {
+    ctx.beginPath();
+    ctx.moveTo(sx, sy + hh + 0.5);
+    ctx.lineTo(sx + 15, sy + 8.5);
+    ctx.quadraticCurveTo(sx, sy + 5.5, sx - 15, sy + 8.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (sLand && wLand) {
+    ctx.beginPath();
+    ctx.moveTo(sx - hw - 0.5, sy);
+    ctx.lineTo(sx - 16, sy - 8);
+    ctx.quadraticCurveTo(sx - 14, sy, sx - 16, sy + 8);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+// Redondea las esquinas salientes de tierra cuando dos lados contiguos son agua (penínsulas)
+function drawRoundedLandCorners(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  nWater: boolean,
+  eWater: boolean,
+  sWater: boolean,
+  wWater: boolean
+) {
+  const hw = TILE_W / 2;
+  const hh = TILE_H / 2;
+  ctx.fillStyle = '#163448';
+
+  if (nWater && wWater) {
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - hh - 0.6);
+    ctx.lineTo(sx + 14, sy - 9);
+    ctx.quadraticCurveTo(sx, sy - 7.5, sx - 14, sy - 9);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (nWater && eWater) {
+    ctx.beginPath();
+    ctx.moveTo(sx + hw + 0.6, sy);
+    ctx.lineTo(sx + 17, sy - 7.5);
+    ctx.quadraticCurveTo(sx + 19, sy, sx + 17, sy + 7.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (eWater && sWater) {
+    ctx.beginPath();
+    ctx.moveTo(sx, sy + hh + 0.6);
+    ctx.lineTo(sx + 14, sy + 9);
+    ctx.quadraticCurveTo(sx, sy + 7.5, sx - 14, sy + 9);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (sWater && wWater) {
+    ctx.beginPath();
+    ctx.moveTo(sx - hw - 0.6, sy);
+    ctx.lineTo(sx - 17, sy - 7.5);
+    ctx.quadraticCurveTo(sx - 19, sy, sx - 17, sy + 7.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+// Suaviza la unión entre tierra y pasto con pequeños mechones de hierba
+function drawGrassOverDirt(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  nGrass: boolean,
+  eGrass: boolean,
+  sGrass: boolean,
+  wGrass: boolean
+) {
+  const hw = TILE_W / 2;
+  const hh = TILE_H / 2;
+  ctx.fillStyle = '#243525';
+
+  const tuftEdge = (x1: number, y1: number, x2: number, y2: number, inX: number, inY: number) => {
+    for (let i = 1; i <= 3; i++) {
+      const t = i / 4;
+      const mx = x1 + (x2 - x1) * t + inX * 2.2;
+      const my = y1 + (y2 - y1) * t + inY * 1.4;
+      ctx.beginPath();
+      ctx.ellipse(mx, my, 4.4, 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  };
+
+  if (nGrass) tuftEdge(sx, sy - hh, sx + hw, sy, -1, 1);
+  if (wGrass) tuftEdge(sx - hw, sy, sx, sy - hh, 1, 1);
+  if (eGrass) tuftEdge(sx + hw, sy, sx, sy + hh, -1, -1);
+  if (sGrass) tuftEdge(sx, sy + hh, sx - hw, sy, 1, -1);
+}
+
+/* ==================== PUENTES ELEVADOS CON PILOTES Y BARANDILLAS ==================== */
+
+function drawBridgeRailingEdge(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+) {
+  const postH = 11;
+  const mx = (x1 + x2) * 0.5;
+  const my = (y1 + y2) * 0.5;
+
+  // Cuerda / barandal con ligera comba
+  ctx.strokeStyle = '#8b6f47';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1 - postH + 2);
+  ctx.quadraticCurveTo(mx, my - postH + 4.5, x2, y2 - postH + 2);
+  ctx.stroke();
+
+  // Travesaño inferior
+  ctx.strokeStyle = '#573c24';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1 - postH * 0.45);
+  ctx.lineTo(x2, y2 - postH * 0.45);
+  ctx.stroke();
+
+  // Tres postes de madera
+  const posts: [number, number][] = [
+    [x1, y1],
+    [mx, my],
+    [x2, y2]
+  ];
+  for (const [px, py] of posts) {
+    ctx.strokeStyle = '#382517';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(px, py + 1);
+    ctx.lineTo(px, py - postH);
+    ctx.stroke();
+
+    ctx.fillStyle = '#876340';
+    ctx.fillRect(px - 1.2, py - postH - 1, 2.4, 2);
+  }
+}
+
+function drawBridgeBaseAndBackRails(
+  ctx: CanvasRenderingContext2D,
+  atlas: ReturnType<typeof getSpriteAtlas>,
+  sx: number,
+  sy: number,
+  nWater: boolean,
+  eWater: boolean,
+  sWater: boolean,
+  wWater: boolean
+) {
+  const hw = TILE_W / 2;
+  const hh = TILE_H / 2;
+  const lift = 4;
+
+  // Sombra proyectada del puente sobre el agua
+  ctx.fillStyle = 'rgba(4, 10, 18, 0.48)';
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - hh + 4);
+  ctx.lineTo(sx + hw, sy + 4);
+  ctx.lineTo(sx, sy + hh + 5);
+  ctx.lineTo(sx - hw, sy + 4);
+  ctx.closePath();
+  ctx.fill();
+
+  // Pilotes sumergidos en los bordes frontales visibles
+  const drawPiling = (px: number, py: number) => {
+    ctx.fillStyle = '#2c1e14';
+    ctx.fillRect(px - 2.2, py - lift, 4.4, 10);
+    ctx.strokeStyle = 'rgba(164, 214, 236, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(px, py + 5, 4.5, 1.8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  };
+
+  if (eWater || sWater) drawPiling(sx, sy + hh - 2);
+  if (eWater) drawPiling(sx + hw - 3, sy);
+  if (sWater) drawPiling(sx - hw + 3, sy);
+
+  // Vigas laterales que dan grosor 3D a la cubierta
+  if (eWater) {
+    ctx.fillStyle = '#382517';
+    ctx.beginPath();
+    ctx.moveTo(sx + hw, sy - lift);
+    ctx.lineTo(sx, sy + hh - lift);
+    ctx.lineTo(sx, sy + hh + 1);
+    ctx.lineTo(sx + hw, sy + 1);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (sWater) {
+    ctx.fillStyle = '#47301e';
+    ctx.beginPath();
+    ctx.moveTo(sx - hw, sy - lift);
+    ctx.lineTo(sx, sy + hh - lift);
+    ctx.lineTo(sx, sy + hh + 1);
+    ctx.lineTo(sx - hw, sy + 1);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Cubierta de tablones elevada
+  drawSprite(ctx, atlas.bridgeDeck, sx, sy - lift);
+
+  // Barandillas traseras (N y W) dibujadas detrás del personaje
+  if (nWater) {
+    drawBridgeRailingEdge(ctx, sx + 2, sy - hh - lift + 1, sx + hw - 2, sy - lift - 1);
+  }
+  if (wWater) {
+    drawBridgeRailingEdge(ctx, sx - hw + 2, sy - lift - 1, sx - 2, sy - hh - lift + 1);
+  }
 }
 
 function drawEdictGlyph(
@@ -254,7 +611,7 @@ export function renderGame(
     warmColor: player.lanternOn ? 'rgba(246, 194, 102, 0.16)' : undefined
   });
 
-  // 1. Capa de suelo, edictos, luciérnagas y objetos estáticos
+  // 1. Capa de suelo, orillas orgánicas, puentes y objetos estáticos
   for (let ty = pty - viewRange; ty <= pty + viewRange; ty++) {
     for (let tx = ptx - viewRange; tx <= ptx + viewRange; tx++) {
       const tile = world.getTileIfLoaded(tx, ty);
@@ -271,21 +628,122 @@ export function renderGame(
       const isVisible = visibleTiles.has(tileKey(tx, ty));
       const h = tileHash(tx, ty);
 
-      let groundSp: Sprite;
-      if (tile.ground === 'grass') {
-        groundSp = atlas.grass[h & 3];
-      } else if (tile.ground === 'dirt') {
-        groundSp = atlas.dirt[h & 1];
-      } else if (tile.ground === 'wood_floor') {
-        groundSp = atlas.woodFloor;
-      } else if (tile.ground === 'stone_floor') {
-        groundSp = atlas.stoneFloor;
-      } else {
-        groundSp = atlas.water[(h + waterPhase) & 3];
-      }
+      const nTile = world.getTileIfLoaded(tx, ty - 1);
+      const eTile = world.getTileIfLoaded(tx + 1, ty);
+      const sTile = world.getTileIfLoaded(tx, ty + 1);
+      const wTile = world.getTileIfLoaded(tx - 1, ty);
+
+      const nWater = nTile?.ground === 'water';
+      const eWater = eTile?.ground === 'water';
+      const sWater = sTile?.ground === 'water';
+      const wWater = wTile?.ground === 'water';
 
       if (!isVisible) ctx.globalAlpha = 0.28;
-      drawSprite(ctx, groundSp, sx, sy);
+
+      if (isBridge(tile)) {
+        // Puente elevado: dibuja agua debajo, pilotes, cubierta y barandillas
+        const deepWater =
+          isWaterSurface(nTile) &&
+          isWaterSurface(eTile) &&
+          isWaterSurface(sTile) &&
+          isWaterSurface(wTile);
+        const waterArr = deepWater ? atlas.waterDeep : atlas.waterShallow;
+        drawSprite(ctx, waterArr[(h + waterPhase) & 3], sx, sy);
+
+        drawBridgeBaseAndBackRails(ctx, atlas, sx, sy, nWater, eWater, sWater, wWater);
+
+        // Barandillas frontales con orden de profundidad Y-sorted
+        if (eWater || sWater) {
+          const hw = TILE_W / 2;
+          const hh = TILE_H / 2;
+          const lift = 4;
+          const vis = isVisible;
+          drawables.push({
+            depth: tx + ty + 0.92,
+            draw: () => {
+              if (!vis) ctx.globalAlpha = 0.28;
+              if (eWater) {
+                drawBridgeRailingEdge(ctx, sx + hw - 2, sy - lift + 1, sx + 2, sy + hh - lift - 1);
+              }
+              if (sWater) {
+                drawBridgeRailingEdge(ctx, sx - 2, sy + hh - lift - 1, sx - hw + 2, sy - lift + 1);
+              }
+              if (!vis) ctx.globalAlpha = 1;
+            }
+          });
+        }
+      } else if (tile.ground === 'water') {
+        const nLand = isLand(nTile);
+        const eLand = isLand(eTile);
+        const sLand = isLand(sTile);
+        const wLand = isLand(wTile);
+        const nearLand = nLand || eLand || sLand || wLand;
+
+        const waterArr = nearLand ? atlas.waterShallow : atlas.waterDeep;
+        drawSprite(ctx, waterArr[(h + waterPhase) & 3], sx, sy);
+
+        if (nearLand) {
+          drawWaterShoreline(ctx, sx, sy, nLand, eLand, sLand, wLand);
+        }
+
+        // Nenúfares y juncos en la superficie del lago
+        if (!nearLand && h % 19 === 0) {
+          drawSprite(ctx, atlas.lilyPad[h % 3 === 0 ? 1 : 0], sx, sy);
+        } else if (nearLand && h % 7 === 0) {
+          const reedSp = atlas.reeds[h & 1];
+          const vis = isVisible;
+          const rx = sx + (wLand ? -10 : eLand ? 10 : 0);
+          const ry = sy + (nLand ? -4 : sLand ? 6 : 0);
+          drawables.push({
+            depth: tx + ty + 0.35,
+            draw: () => {
+              if (!vis) ctx.globalAlpha = 0.28;
+              drawSprite(ctx, reedSp, rx, ry);
+              if (!vis) ctx.globalAlpha = 1;
+            }
+          });
+        }
+      } else if (tile.ground === 'grass') {
+        // Distribución por parches naturales (flores coloradas en zonas selectas)
+        const patch = Math.sin(tx * 0.29 + ty * 0.21) + Math.cos(tx * 0.17 - ty * 0.31);
+        let gIdx: number;
+        if (patch > 1.05 && h % 3 === 0) {
+          gIdx = h % 2 === 0 ? 5 : 4; // Parche de florecitas coloradas
+        } else if (patch > 0.35 && h % 7 === 0) {
+          gIdx = 4; // Florecitas aisladas
+        } else if (patch < -0.75) {
+          gIdx = h % 3 === 0 ? 3 : 6; // Pasto más seco / hojarasca
+        } else {
+          const baseSet = [0, 1, 2, 7];
+          gIdx = baseSet[h & 3];
+        }
+        drawSprite(ctx, atlas.grass[gIdx], sx, sy);
+
+        if ((nWater && wWater) || (nWater && eWater) || (eWater && sWater) || (sWater && wWater)) {
+          drawRoundedLandCorners(ctx, sx, sy, nWater, eWater, sWater, wWater);
+        }
+      } else if (tile.ground === 'dirt') {
+        const nearWater = nWater || eWater || sWater || wWater;
+        const dIdx = nearWater ? (h % 3 === 0 ? 1 : 4) : h % 6;
+        drawSprite(ctx, atlas.dirt[dIdx], sx, sy);
+
+        // Mechones de pasto desbordando sobre los bordes del sendero
+        const nGrass = nTile?.ground === 'grass';
+        const eGrass = eTile?.ground === 'grass';
+        const sGrass = sTile?.ground === 'grass';
+        const wGrass = wTile?.ground === 'grass';
+        if (nGrass || eGrass || sGrass || wGrass) {
+          drawGrassOverDirt(ctx, sx, sy, nGrass, eGrass, sGrass, wGrass);
+        }
+
+        if ((nWater && wWater) || (nWater && eWater) || (eWater && sWater) || (sWater && wWater)) {
+          drawRoundedLandCorners(ctx, sx, sy, nWater, eWater, sWater, wWater);
+        }
+      } else if (tile.ground === 'wood_floor') {
+        drawSprite(ctx, atlas.woodFloor, sx, sy);
+      } else {
+        drawSprite(ctx, atlas.stoneFloor, sx, sy);
+      }
 
       if (tile.edict && tile.edict !== 'none') {
         drawEdictGlyph(ctx, sx, sy, tile.edict, timeSec);
@@ -303,7 +761,7 @@ export function renderGame(
 
       const rockKind = tile.obj === 'rock' ? getRockVariant(tx, ty) : null;
 
-      // Luciérnagas en puntos selectos (lagos, zarzales, hongos lívidos, obsidiana y claros)
+      // Luciérnagas en puntos selectos
       if (isVisible) {
         if (tile.obj === 'stump' && tile.hasMushrooms) {
           fireflies.push({ sx, sy: sy - 10, seed: h, count: 2, tint: 'arcane' });
@@ -672,9 +1130,9 @@ export function renderGame(
     });
   }
 
-  // 3. Jugador
+  // 3. Jugador (elevado ligeramente cuando cruza un puente)
   const psx = width / 2;
-  const psy = height / 2;
+  const psy = height / 2 - (isBridge(playerTile) ? 4 : 0);
   drawables.push({
     depth: player.x + player.y,
     draw: () => {
