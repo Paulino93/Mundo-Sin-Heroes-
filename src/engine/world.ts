@@ -57,6 +57,17 @@ function fbm(x: number, y: number, seed: number): number {
   );
 }
 
+// Curva suave continua del sendero (siempre conectada por lados, nunca solo en diagonal)
+function getRoadCenterX(wy: number): number {
+  return 7 + Math.round(Math.sin((wy - 9) * 0.095) * 2.4);
+}
+
+function isRoadTile(wx: number, wy: number): boolean {
+  const curr = getRoadCenterX(wy);
+  const prev = getRoadCenterX(wy - 1);
+  return wx >= Math.min(curr, prev) && wx <= Math.max(curr, prev);
+}
+
 function starterChestItems(): Item[] {
   return [
     { id: 'bread', name: 'Pan de centeno', weight: 0.4, kind: 'food', hungerRestore: 28, qty: 2 },
@@ -88,8 +99,7 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
       let hasBerries: boolean | undefined;
       let hp: number | undefined;
 
-      const roadOffset = Math.round(Math.sin(wy * 0.12) * 2.6);
-      const isRoad = Math.abs(wx - (7 + roadOffset)) === 0;
+      const isRoad = isRoadTile(wx, wy);
 
       if (elevation < 0.265) {
         ground = isRoad ? 'wood_floor' : 'water';
@@ -143,7 +153,12 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
     }
 
     for (let ly = 9; ly < CHUNK_SIZE; ly++) {
-      tiles[ly * CHUNK_SIZE + 7].ground = 'dirt';
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        if (isRoadTile(lx, ly)) {
+          tiles[ly * CHUNK_SIZE + lx].ground = 'dirt';
+          tiles[ly * CHUNK_SIZE + lx].obj = 'none';
+        }
+      }
     }
 
     // Cabaña inicial (x: 4..10, y: 4..9)
@@ -165,7 +180,6 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
     tiles[5 * CHUNK_SIZE + 5].obj = 'chest';
     tiles[5 * CHUNK_SIZE + 5].items = starterChestItems();
 
-    // Recursos cercanos para probar tala, picado y hongos
     tiles[11 * CHUNK_SIZE + 4].obj = 'bush';
     tiles[11 * CHUNK_SIZE + 4].hasBerries = true;
     tiles[12 * CHUNK_SIZE + 5].obj = 'bush';
@@ -180,18 +194,20 @@ function generateChunk(cx: number, cy: number, currentMinutes: number): Chunk {
     tiles[3 * CHUNK_SIZE + 11].obj = 'tree';
     tiles[3 * CHUNK_SIZE + 11].hp = 3;
 
-    // Rocas cercanas y un tocón viejo con hongos lívidos
     tiles[10 * CHUNK_SIZE + 11].obj = 'rock';
     tiles[10 * CHUNK_SIZE + 11].hp = 3;
     tiles[12 * CHUNK_SIZE + 10].obj = 'stump';
     tiles[12 * CHUNK_SIZE + 10].hasMushrooms = true;
 
-    // Grieta arcana al este
     tiles[11 * CHUNK_SIZE + 13].ground = 'stone_floor';
     tiles[11 * CHUNK_SIZE + 13].obj = 'rift';
   }
 
   return { cx, cy, lastVisitedMin: currentMinutes, tiles };
+}
+
+function isBridgeTile(t: Tile | null): boolean {
+  return Boolean(t && t.ground === 'wood_floor' && !t.roomId);
 }
 
 export class WorldManager {
@@ -201,6 +217,7 @@ export class WorldManager {
   updateStreaming(px: number, py: number, currentMinutes: number) {
     const center = worldToChunk(px, py);
     const needed = new Set<string>();
+    let loadedAnyNew = false;
 
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -213,6 +230,7 @@ export class WorldManager {
           const loaded = this.loadOrCreate(cx, cy, currentMinutes);
           this.applyLazyEvaluation(loaded, currentMinutes);
           this.active.set(key, loaded);
+          loadedAnyNew = true;
         }
       }
     }
@@ -225,9 +243,50 @@ export class WorldManager {
         this.dirty.delete(key);
       }
     }
+
+    if (loadedAnyNew) {
+      this.repairActiveBridges();
+    }
   }
 
-  // Evaluación diferida al regresar a un chunk horas después
+  // Repara automáticamente puentes cortados en diagonal (incluso en chunks ya guardados)
+  private repairActiveBridges() {
+    for (const chunk of this.active.values()) {
+      for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          const tx = chunk.cx * CHUNK_SIZE + lx;
+          const ty = chunk.cy * CHUNK_SIZE + ly;
+          const t = chunk.tiles[ly * CHUNK_SIZE + lx];
+          if (!isBridgeTile(t)) continue;
+
+          // Comprobar puente diagonal abajo-derecha (tx+1, ty+1)
+          const dr = this.getTileIfLoaded(tx + 1, ty + 1);
+          if (isBridgeTile(dr)) {
+            const right = this.getTileIfLoaded(tx + 1, ty);
+            const down = this.getTileIfLoaded(tx, ty + 1);
+            if (right?.ground === 'water' && down?.ground === 'water') {
+              right.ground = 'wood_floor';
+              right.obj = 'none';
+              this.markDirty(tx + 1, ty);
+            }
+          }
+
+          // Comprobar puente diagonal abajo-izquierda (tx-1, ty+1)
+          const dl = this.getTileIfLoaded(tx - 1, ty + 1);
+          if (isBridgeTile(dl)) {
+            const left = this.getTileIfLoaded(tx - 1, ty);
+            const down = this.getTileIfLoaded(tx, ty + 1);
+            if (left?.ground === 'water' && down?.ground === 'water') {
+              left.ground = 'wood_floor';
+              left.obj = 'none';
+              this.markDirty(tx - 1, ty);
+            }
+          }
+        }
+      }
+    }
+  }
+
   private applyLazyEvaluation(chunk: Chunk, currentMinutes: number) {
     const elapsed = currentMinutes - chunk.lastVisitedMin;
     let changed = false;
@@ -276,7 +335,6 @@ export class WorldManager {
     chunk.lastVisitedMin = currentMinutes;
   }
 
-  // Actualiza hogueras, braseros y edictos expirados en los chunks activos
   tickActiveWorld(currentMinutes: number) {
     for (const [key, chunk] of this.active.entries()) {
       let changed = false;
