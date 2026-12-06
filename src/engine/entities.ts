@@ -1,11 +1,17 @@
-import type { Entity, PlayerState } from './types';
+import type { Entity, EntityRole, PlayerState } from './types';
 import type { WorldManager } from './world';
 import { normalizeAngle } from './vision';
 import { worldToChunk } from './world';
-import { getRegionAtChunk, type MacroState } from './macro';
+import {
+  getRegionAtChunk,
+  getRegionCoveringChunk,
+  getRegionMurmur,
+  type MacroRegion,
+  type MacroState
+} from './macro';
 
 function isFriendly(kind: Entity['kind']): boolean {
-  return kind === 'villager' || kind === 'merchant';
+  return kind === 'villager' || kind === 'merchant' || kind === 'guard';
 }
 
 function hasEntityLOS(
@@ -45,9 +51,263 @@ function hashChunk(cx: number, cy: number): number {
   return ((n ^ (n >>> 13)) >>> 0) / 4294967295;
 }
 
+interface ResidentBlueprint {
+  suffix: string;
+  name: string;
+  kind: 'merchant' | 'guard' | 'villager';
+  role: EntityRole;
+  workX: number;
+  workY: number;
+  restX: number;
+  restY: number;
+  hp: number;
+  speed: number;
+}
+
+function getBlueprintsForRegion(region: MacroRegion): ResidentBlueprint[] {
+  if (region.kind === 'village') {
+    return [
+      {
+        suffix: 'elara',
+        name: 'Elara, la panadera',
+        kind: 'merchant',
+        role: 'baker',
+        workX: 14.5,
+        workY: 14.5,
+        restX: 15.5,
+        restY: 18.2,
+        hp: 80,
+        speed: 1.25
+      },
+      {
+        suffix: 'tomo',
+        name: 'Tomo, el labrador',
+        kind: 'villager',
+        role: 'townsfolk',
+        workX: 10.5,
+        workY: 15.5,
+        restX: 14.8,
+        restY: 17.5,
+        hp: 55,
+        speed: 1.3
+      },
+      {
+        suffix: 'brena',
+        name: 'Brena, vecina',
+        kind: 'villager',
+        role: 'townsfolk',
+        workX: 18.5,
+        workY: 14.5,
+        restX: 17.2,
+        restY: 17.2,
+        hp: 55,
+        speed: 1.25
+      },
+      {
+        suffix: 'guard_n',
+        name: 'Cabo Darío',
+        kind: 'guard',
+        role: 'guard',
+        workX: 15.5,
+        workY: 11.4,
+        restX: 15.5,
+        restY: 19.6,
+        hp: 95,
+        speed: 2.35
+      },
+      {
+        suffix: 'guard_s',
+        name: 'Vigía Lino',
+        kind: 'guard',
+        role: 'guard',
+        workX: 11.4,
+        workY: 15.5,
+        restX: 19.6,
+        restY: 15.5,
+        hp: 95,
+        speed: 2.3
+      }
+    ];
+  }
+
+  if (region.kind === 'town') {
+    return [
+      {
+        suffix: 'silvano',
+        name: 'Mercader Silvano',
+        kind: 'merchant',
+        role: 'merchant',
+        workX: 12.5,
+        workY: 12.6,
+        restX: 15.2,
+        restY: 17.4,
+        hp: 85,
+        speed: 1.2
+      },
+      {
+        suffix: 'bardo',
+        name: 'Bardo, el herrero',
+        kind: 'merchant',
+        role: 'smith',
+        workX: 18.5,
+        workY: 12.6,
+        restX: 17.4,
+        restY: 16.6,
+        hp: 95,
+        speed: 1.2
+      },
+      {
+        suffix: 'nera',
+        name: 'Nera, la alquimista',
+        kind: 'merchant',
+        role: 'alchemist',
+        workX: 12.5,
+        workY: 17.6,
+        restX: 14.5,
+        restY: 17.4,
+        hp: 80,
+        speed: 1.2
+      },
+      {
+        suffix: 'roldan',
+        name: 'Roldán, cargador',
+        kind: 'villager',
+        role: 'townsfolk',
+        workX: 18.5,
+        workY: 17.6,
+        restX: 16.5,
+        restY: 14.5,
+        hp: 60,
+        speed: 1.35
+      },
+      {
+        suffix: 'mira',
+        name: 'Mira, vecina',
+        kind: 'villager',
+        role: 'townsfolk',
+        workX: 14.5,
+        workY: 13.6,
+        restX: 17.2,
+        restY: 17.5,
+        hp: 55,
+        speed: 1.3
+      },
+      {
+        suffix: 'guard_n',
+        name: 'Guardia Torvald',
+        kind: 'guard',
+        role: 'guard',
+        workX: 15.5,
+        workY: 9.6,
+        restX: 15.5,
+        restY: 21.5,
+        hp: 105,
+        speed: 2.4
+      },
+      {
+        suffix: 'guard_e',
+        name: 'Guardia Selene',
+        kind: 'guard',
+        role: 'guard',
+        workX: 21.4,
+        workY: 15.5,
+        restX: 9.6,
+        restY: 15.5,
+        hp: 105,
+        speed: 2.4
+      }
+    ];
+  }
+
+  if (region.kind === 'outpost') {
+    return [
+      {
+        suffix: 'varo',
+        name: 'Capitán Varo',
+        kind: 'merchant',
+        role: 'captain',
+        workX: 17.5,
+        workY: 11.6,
+        restX: 15.4,
+        restY: 16.4,
+        hp: 110,
+        speed: 1.4
+      },
+      {
+        suffix: 'kael',
+        name: 'Miliciano Kael',
+        kind: 'guard',
+        role: 'guard',
+        workX: 15.5,
+        workY: 8.5,
+        restX: 15.5,
+        restY: 23.2,
+        hp: 105,
+        speed: 2.45
+      },
+      {
+        suffix: 'vera',
+        name: 'Miliciana Vera',
+        kind: 'guard',
+        role: 'guard',
+        workX: 8.6,
+        workY: 15.5,
+        restX: 23.2,
+        restY: 15.5,
+        hp: 105,
+        speed: 2.45
+      },
+      {
+        suffix: 'jon',
+        name: 'Escudero Jon',
+        kind: 'villager',
+        role: 'townsfolk',
+        workX: 13.6,
+        workY: 17.5,
+        restX: 16.6,
+        restY: 16.5,
+        hp: 65,
+        speed: 1.35
+      }
+    ];
+  }
+
+  if (region.kind === 'shrine') {
+    return [
+      {
+        suffix: 'sora',
+        name: 'Sora, la herbolaria',
+        kind: 'merchant',
+        role: 'herbalist',
+        workX: 9.5,
+        workY: 7.5,
+        restX: 9.5,
+        restY: 7.5,
+        hp: 80,
+        speed: 1.15
+      },
+      {
+        suffix: 'gael',
+        name: 'Novicio Gael',
+        kind: 'villager',
+        role: 'townsfolk',
+        workX: 7.5,
+        workY: 8.5,
+        restX: 8.6,
+        restY: 7.6,
+        hp: 60,
+        speed: 1.2
+      }
+    ];
+  }
+
+  return [];
+}
+
 export class EntityManager {
   entities: Entity[] = [];
   private spawnedChunks = new Set<string>();
+  private spawnedRegions = new Set<string>();
 
   constructor() {
     this.reset();
@@ -55,6 +315,7 @@ export class EntityManager {
 
   reset() {
     this.spawnedChunks.clear();
+    this.spawnedRegions.clear();
     this.spawnedChunks.add('0,0');
     this.entities = [
       {
@@ -66,6 +327,10 @@ export class EntityManager {
         y: 13.6,
         homeX: 7.5,
         homeY: 13.6,
+        workX: 7.5,
+        workY: 13.6,
+        restX: 7.5,
+        restY: 11.8,
         lookAngle: -Math.PI / 2,
         walkPhase: 0,
         hp: 55,
@@ -78,8 +343,9 @@ export class EntityManager {
         attackCooldown: 0,
         hitFlash: 0,
         revealedUntilSec: 0,
+        murmurTimer: 6,
         dialogue:
-          'Abre el Códice arriba a la izquierda: al sur del camino resiste Valceniza, y más al sureste está el Burgo de Oromuerto. Sella un rumbo para seguir la brújula y lleva monedas o víveres para trocar.'
+          'Abre el Códice arriba a la izquierda: Valceniza al sur y el Burgo de Oromuerto al sureste tienen puestos de mercado, guardias y stock real. Los puestos abren del alba hasta las 21:00.'
       },
       {
         id: 'stalker_rift_0',
@@ -135,52 +401,69 @@ export class EntityManager {
         const cy = center.cy + dy;
         const key = `${cx},${cy}`;
 
-        // 1. Verificar si este chunk corresponde a una región Macro
-        const region = getRegionAtChunk(cx, cy, macroState);
-        if (region) {
-          if (region.npcName && region.npcLocalX !== undefined && region.npcLocalY !== undefined) {
-            const npcId = `npc_${region.id}`;
-            if (!this.entities.some((e) => e.id === npcId)) {
-              const nx = cx * 16 + region.npcLocalX;
-              const ny = cy * 16 + region.npcLocalY;
-              this.entities.push({
-                id: npcId,
-                name: region.npcName,
-                kind: 'merchant',
-                role: region.npcRole,
-                regionId: region.id,
-                x: nx,
-                y: ny,
-                homeX: nx,
-                homeY: ny,
-                lookAngle: Math.PI / 2,
-                walkPhase: 0,
-                hp: 80,
-                maxHp: 80,
-                speed: 1.15,
-                aiState: 'patrol',
-                targetX: nx,
-                targetY: ny,
-                alertTimer: 3,
-                attackCooldown: 0,
-                hitFlash: 0,
-                revealedUntilSec: 0
-              });
-            }
+        const cover = getRegionCoveringChunk(cx, cy, macroState);
+        if (cover) {
+          const region = cover.region;
+          const baseX = region.cx * 16;
+          const baseY = region.cy * 16;
+
+          // 1. Residentes, artesanos y guardias del asentamiento
+          const blueprints = getBlueprintsForRegion(region);
+          for (const bp of blueprints) {
+            const id = `npc_${region.id}_${bp.suffix}`;
+            if (this.entities.some((e) => e.id === id)) continue;
+
+            const wx = baseX + bp.workX;
+            const wy = baseY + bp.workY;
+            const rx = baseX + bp.restX;
+            const ry = baseY + bp.restY;
+
+            // Solo instanciar cuando la casilla ya está dentro de los chunks cargados
+            if (!world.getTileIfLoaded(Math.floor(wx), Math.floor(wy))) continue;
+
+            this.entities.push({
+              id,
+              name: bp.name,
+              kind: bp.kind,
+              role: bp.role,
+              regionId: region.id,
+              x: wx,
+              y: wy,
+              homeX: wx,
+              homeY: wy,
+              workX: wx,
+              workY: wy,
+              restX: rx,
+              restY: ry,
+              lookAngle: Math.PI / 2,
+              walkPhase: 0,
+              hp: bp.hp,
+              maxHp: bp.hp,
+              speed: bp.speed,
+              aiState: 'patrol',
+              targetX: wx,
+              targetY: wy,
+              alertTimer: 2 + Math.random() * 3,
+              attackCooldown: 0,
+              hitFlash: 0,
+              revealedUntilSec: 0,
+              murmurTimer: 4 + Math.random() * 8
+            });
           }
 
-          // Amenazas dinámicas ligadas al estado Macro de la región
-          if (!this.spawnedChunks.has(key)) {
-            this.spawnedChunks.add(key);
+          // 2. Amenazas externas según la crisis de la región (en bordes para que los guardias puedan repelerlas)
+          if (!this.spawnedRegions.has(region.id)) {
+            this.spawnedRegions.add(region.id);
 
             const spawnThreat = (
               kind: 'bandit' | 'stalker',
-              lx: number,
-              ly: number,
+              gx: number,
+              gy: number,
               suffix: string
             ) => {
-              const wx = cx * 16 + lx + 0.5;
-              const wy = cy * 16 + ly + 0.5;
+              const wx = baseX + gx + 0.5;
+              const wy = baseY + gy + 0.5;
+              if (!world.getTileIfLoaded(Math.floor(wx), Math.floor(wy))) return;
               if (world.isSolid(wx, wy)) return;
               this.entities.push({
                 id: `${kind}_${region.id}_${suffix}`,
@@ -209,24 +492,24 @@ export class EntityManager {
               spawnThreat('stalker', 7, 9, 'a');
               spawnThreat('stalker', 10, 8, 'b');
             } else if (region.condition === 'asedio') {
-              spawnThreat('bandit', 2, 13, 's1');
-              spawnThreat('bandit', 13, 13, 's2');
+              spawnThreat('bandit', 15, 2, 's1');
+              spawnThreat('bandit', 15, 29, 's2');
             } else if (region.condition === 'brote_arcano') {
-              spawnThreat('stalker', 2, 13, 'e1');
-              spawnThreat('stalker', 13, 2, 'e2');
+              spawnThreat('stalker', 3, 15, 'e1');
+              spawnThreat('stalker', 28, 15, 'e2');
             }
           }
           continue;
         }
 
-        // 2. Spawns silvestres en chunks normales
+        // 3. Spawns silvestres en chunks normales
         if (this.spawnedChunks.has(key)) continue;
         this.spawnedChunks.add(key);
 
-        if (this.entities.length >= 16) continue;
+        if (this.entities.length >= 26) continue;
 
         const r = hashChunk(cx, cy);
-        if (r < 0.35) continue;
+        if (r < 0.38) continue;
 
         const sx = cx * 16 + 4 + Math.floor(r * 9);
         const sy = cy * 16 + 4 + Math.floor(((r * 17) % 1) * 9);
@@ -257,12 +540,12 @@ export class EntityManager {
       }
     }
 
-    // Limpiar hostiles lejanos pero preservar NPCs con nombre cercanos o en el mismo sector
+    // Preservar residentes de asentamientos grandes hasta 54 casillas
     this.entities = this.entities.filter((e) => {
       if (e.id === 'villager_maren') return true;
       const dist = Math.hypot(e.x - px, e.y - py);
-      if (e.kind === 'merchant') return dist < 44;
-      return dist < 34;
+      if (isFriendly(e.kind)) return dist < 54;
+      return dist < 36;
     });
   }
 
@@ -318,6 +601,7 @@ export class EntityManager {
   update(
     dt: number,
     timeSec: number,
+    minutesOfDay: number,
     world: WorldManager,
     player: PlayerState,
     macroState: MacroState,
@@ -326,10 +610,13 @@ export class EntityManager {
       onWatcherTriggered: (tx: number, ty: number, entity: Entity) => void;
       onBarricadeHit: (tx: number, ty: number, remaining: number) => void;
       onEntityKilledByHazard: (entity: Entity) => void;
+      onGuardStrike: (guard: Entity, target: Entity, killed: boolean) => void;
     }
   ) {
     this.ensureRegionalSpawns(world, player.x, player.y, macroState);
     const features = world.getActiveFeatures();
+    const hour = (minutesOfDay / 60) % 24;
+    const isMarketClosed = hour >= 21 || hour < 6;
 
     const canWalk = (nx: number, ny: number) => {
       const r = 0.22;
@@ -343,6 +630,7 @@ export class EntityManager {
 
     for (let i = this.entities.length - 1; i >= 0; i--) {
       const e = this.entities[i];
+      if (!e) continue;
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
 
@@ -350,10 +638,69 @@ export class EntityManager {
       const dyP = player.y - e.y;
       const distToPlayer = Math.hypot(dxP, dyP);
 
-      if (distToPlayer > 24) continue;
+      if (distToPlayer > 28) continue;
 
       let hazardSlow = 1;
 
+      /* ==================== MURMULLOS DIEGÉTICOS DE RESIDENTES ==================== */
+      if (isFriendly(e.kind)) {
+        if (e.murmurTimer === undefined) e.murmurTimer = 5 + Math.random() * 6;
+        e.murmurTimer -= dt;
+        if (e.murmurTimer <= 0) {
+          if (e.murmur) {
+            e.murmur = undefined;
+            e.murmurTimer = 8 + Math.random() * 9;
+          } else if (distToPlayer < 9.5) {
+            const c = worldToChunk(e.x, e.y);
+            const reg = getRegionAtChunk(c.cx, c.cy, macroState);
+            const seed = Math.floor(timeSec * 13 + e.x * 7 + e.y * 11);
+            e.murmur = getRegionMurmur(reg, e.role, isMarketClosed, seed);
+            e.murmurTimer = 4.2;
+          } else {
+            e.murmurTimer = 4;
+          }
+        }
+      }
+
+      /* ==================== COMPORTAMIENTO DE GUARDIAS (DEFENSA ACTIVA) ==================== */
+      if (e.kind === 'guard') {
+        const hostile = this.findClosestHostile(e.x, e.y, 9.5);
+        if (hostile) {
+          const distH = Math.hypot(hostile.x - e.x, hostile.y - e.y);
+          e.aiState = 'chase';
+          e.targetX = hostile.x;
+          e.targetY = hostile.y;
+
+          if (distH <= 1.25) {
+            e.lookAngle = Math.atan2(hostile.y - e.y, hostile.x - e.x);
+            if (e.attackCooldown <= 0) {
+              e.attackCooldown = 1.05;
+              const killed = this.damageEntity(hostile.id, 18, e.x, e.y);
+              callbacks.onGuardStrike(e, hostile, killed !== null);
+              if (killed) {
+                e.murmur = 'Perímetro despejado.';
+                e.murmurTimer = 3.2;
+              }
+            }
+            continue;
+          }
+        } else {
+          e.aiState = 'patrol';
+          const distT = Math.hypot(e.targetX - e.x, e.targetY - e.y);
+          if (distT < 0.6) {
+            e.alertTimer -= dt;
+            if (e.alertTimer <= 0) {
+              e.alertTimer = 3.5 + Math.random() * 3;
+              const goingRest =
+                Math.hypot(e.targetX - (e.workX ?? e.homeX), e.targetY - (e.workY ?? e.homeY)) < 1;
+              e.targetX = goingRest ? (e.restX ?? e.homeX) : (e.workX ?? e.homeX);
+              e.targetY = goingRest ? (e.restY ?? e.homeY) : (e.workY ?? e.homeY);
+            }
+          }
+        }
+      }
+
+      /* ==================== INTERACCIÓN DE HOSTILES CON ENTORNO ==================== */
       if (!isFriendly(e.kind)) {
         let repelledByBrazier = false;
 
@@ -443,21 +790,28 @@ export class EntityManager {
         }
       }
 
+      /* ==================== RUTINAS DE VELOCIDAD Y OBJETIVO ==================== */
       let moveSpeed = e.speed;
 
-      if (isFriendly(e.kind)) {
-        if (distToPlayer < 2.4) {
+      if (e.kind === 'merchant' || e.kind === 'villager') {
+        if (distToPlayer < 2.2) {
           e.lookAngle = Math.atan2(dyP, dxP);
           continue;
         }
+
+        const anchorX = isMarketClosed ? (e.restX ?? e.homeX) : (e.workX ?? e.homeX);
+        const anchorY = isMarketClosed ? (e.restY ?? e.homeY) : (e.workY ?? e.homeY);
+
         e.alertTimer -= dt;
         if (e.alertTimer <= 0) {
-          e.alertTimer = 4 + Math.random() * 4;
-          const wanderRadius = e.kind === 'merchant' ? 2.2 : 3.4;
-          e.targetX = e.homeX + (Math.random() - 0.5) * wanderRadius;
-          e.targetY = e.homeY + (Math.random() - 0.5) * wanderRadius;
+          e.alertTimer = e.kind === 'merchant' ? 4.5 + Math.random() * 4 : 3.2 + Math.random() * 4;
+          const jitter = e.kind === 'merchant' ? 1.1 : 3.2;
+          e.targetX = anchorX + (Math.random() - 0.5) * jitter;
+          e.targetY = anchorY + (Math.random() - 0.5) * jitter;
         }
-        moveSpeed = e.speed * 0.7;
+        moveSpeed = e.speed * 0.78;
+      } else if (e.kind === 'guard') {
+        moveSpeed = e.aiState === 'chase' ? e.speed : e.speed * 0.55;
       } else if (e.aiState === 'flee') {
         e.alertTimer -= dt;
         if (e.alertTimer <= 0) e.aiState = 'patrol';
@@ -490,6 +844,7 @@ export class EntityManager {
         }
       }
 
+      /* ==================== DESPLAZAMIENTO ==================== */
       const tx = e.targetX - e.x;
       const ty = e.targetY - e.y;
       const distT = Math.hypot(tx, ty);
@@ -515,7 +870,7 @@ export class EntityManager {
 
         if (moved) {
           e.walkPhase += step * 5.5;
-        } else if (e.aiState === 'chase' && e.attackCooldown <= 0) {
+        } else if (!isFriendly(e.kind) && e.aiState === 'chase' && e.attackCooldown <= 0) {
           const frontTx = Math.floor(e.x + vx * 0.7);
           const frontTy = Math.floor(e.y + vy * 0.7);
           const frontTile = world.getTileIfLoaded(frontTx, frontTy);
@@ -526,7 +881,7 @@ export class EntityManager {
             callbacks.onBarricadeHit(frontTx, frontTy, frontTile.barricade);
           }
         } else if (!moved && e.aiState !== 'chase') {
-          e.alertTimer = 0.2;
+          e.alertTimer = 0.25;
         }
       }
     }
